@@ -1,0 +1,290 @@
+// RENMA HEALTH — Collapsible Right-Side Patient Dashboard Drawer & Eye-Friendly Blue Cards
+// Designed for patients (including low-literacy users): large clear fonts, icons, collapsible RTL drawer.
+import 'package:flutter/material.dart';
+
+class RenmaPatientDrawerDashboard extends StatelessWidget {
+  const RenmaPatientDrawerDashboard({
+    super.key,
+    required this.patientName,
+    required this.patientPhone,
+    required this.selectedSectionIndex,
+    required this.onSelectSection,
+    required this.onOpenDoctorCode,
+    required this.onOpenQuickBooking,
+    required this.onOpenArchive,
+  });
+
+  final String patientName;
+  final String patientPhone;
+  final int selectedSectionIndex;
+  final ValueChanged<int> onSelectSection;
+  final VoidCallback onOpenDoctorCode;
+  final VoidCallback onOpenQuickBooking;
+  final VoidCallback onOpenArchive;
+
+  static const Color _panelBg = Color(0xFFF3F8FF);
+  static const Color _navy = Color(0xFF0B2A6F);
+  static const Color _blue = Color(0xFF155EEF);
+  static const Color _softBlueBorder = Color(0xFF93C5FD);
+
+  @override
+  Widget build(BuildContext context) {
+    return Drawer(
+      backgroundColor: _panelBg,
+      width: 310,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.horizontal(left: Radius.circular(22)),
+      ),
+      child: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              margin: const EdgeInsets.all(14),
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: const Color(0xFFE0EEFF),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: _blue, width: 1.8),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: _navy,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: const Icon(Icons.person_rounded,
+                            color: Colors.white, size: 28),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'داشبۆردی نەخۆش',
+                              style: TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w900,
+                                color: _navy,
+                              ),
+                            ),
+                            Text(
+                              patientName.isEmpty ? 'نەخۆشی بەڕێز' : patientName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: _blue,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (patientPhone.trim().isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: _softBlueBorder, width: 1.3),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.phone_rounded,
+                              size: 18, color: _navy),
+                          const SizedBox(width: 8),
+                          Text(
+                            patientPhone,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: _navy,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                children: [
+                  _NavTile(
+                    icon: Icons.folder_shared_rounded,
+                    title: 'فایلی پزیشکی و فەحس',
+                    subtitle: 'ڕاپۆرت و تاقیگە',
+                    active: selectedSectionIndex == 0,
+                    onTap: () {
+                      Navigator.pop(context);
+                      onSelectSection(0);
+                    },
+                  ),
+                  _NavTile(
+                    icon: Icons.archive_rounded,
+                    title: 'ئەرشیف و پلیتەکان',
+                    subtitle: 'سەرە و پزیشک و ددان',
+                    active: selectedSectionIndex == 1,
+                    onTap: () {
+                      Navigator.pop(context);
+                      onOpenArchive();
+                    },
+                  ),
+                  _NavTile(
+                    icon: Icons.event_available_rounded,
+                    title: 'نۆرەگرتنی خێرا',
+                    subtitle: 'گرتنی سەرەی نوێ',
+                    active: selectedSectionIndex == 2,
+                    onTap: () {
+                      Navigator.pop(context);
+                      onOpenQuickBooking();
+                    },
+                  ),
+                  _NavTile(
+                    icon: Icons.vpn_key_rounded,
+                    title: 'کۆدی پزیشک (٤ ژمارە)',
+                    subtitle: 'کردنەوەی فایل بۆ دکتۆر',
+                    active: false,
+                    onTap: () {
+                      Navigator.pop(context);
+                      onOpenDoctorCode();
+                    },
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  foregroundColor: _navy,
+                  side: const BorderSide(color: _blue, width: 1.6),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.close_rounded, size: 22),
+                label: const Text(
+                  'شاردنەوەی مینۆ',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _NavTile extends StatelessWidget {
+  const _NavTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.active,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    const navy = Color(0xFF0B2A6F);
+    const blue = Color(0xFF155EEF);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: active ? const Color(0xFFDCEBFF) : Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: active ? blue : const Color(0xFF93C5FD),
+          width: active ? 2.0 : 1.4,
+        ),
+      ),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        leading: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: active ? navy : const Color(0xFFEBF4FF),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(icon, color: active ? Colors.white : navy, size: 24),
+        ),
+        title: Text(
+          title,
+          style: const TextStyle(
+            fontSize: 16.5,
+            fontWeight: FontWeight.w900,
+            color: navy,
+          ),
+        ),
+        subtitle: Text(
+          subtitle,
+          style: const TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFF334155),
+          ),
+        ),
+        onTap: onTap,
+      ),
+    );
+  }
+}
+
+/// Eye-friendly soft blue bordered card wrapper for patient dashboard boxes.
+class RenmaSoftBlueBox extends StatelessWidget {
+  const RenmaSoftBlueBox({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(16),
+    this.margin = const EdgeInsets.only(bottom: 14),
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final EdgeInsetsGeometry margin;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: margin,
+      padding: padding,
+      decoration: BoxDecoration(
+        color: const Color(0xFFF3F8FF),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFF60A5FA), width: 1.8),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF1D4ED8).withValues(alpha: 0.06),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: child,
+    );
+  }
+}

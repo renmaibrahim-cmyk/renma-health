@@ -3,7 +3,9 @@
 // 2. RenmaDentalChartPanel (3D 32-Tooth Interactive Chart + Multi-Doctor History)
 // 3. RenmaDentalInstallmentsPanel (Patient Installments & Accounts)
 // ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'dart:html' as html;
 import 'dart:math' as math;
 
@@ -59,8 +61,73 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
   String _loadedPhone = '';
   String _currentDoctorName = '';
   int? _filterTooth;
+  String? _activeCondition;
   Map<int, Map<String, dynamic>> _toothMap = {};
   List<Map<String, dynamic>> _history = [];
+  List<Map<String, dynamic>> _xrays = [];
+  bool _uploadingXray = false;
+  final TextEditingController _accessCodeCtrl = TextEditingController();
+  bool _hasOtherDoctorsData = false;
+  bool _hasGlobalAccess = false;
+  DateTime? _accessExpiresAt;
+  bool _verifyingCode = false;
+
+  static const List<Map<String, dynamic>> _xrayTypes = [
+    {
+      'key': 'opg',
+      'ku': 'تیشکی پانۆراما',
+      'en': 'OPG (Panoramic)',
+      'icon': Icons.panorama_wide_angle_rounded,
+      'color': Color(0xFF0E7490),
+    },
+    {
+      'key': 'periapical',
+      'ku': 'تیشکی بچووکی ددان',
+      'en': 'Periapical (PA)',
+      'icon': Icons.center_focus_strong_rounded,
+      'color': Color(0xFF1D4ED8),
+    },
+    {
+      'key': 'cbct',
+      'ku': 'تیشکی سێ ڕەهەندی',
+      'en': 'CBCT (3D Scan)',
+      'icon': Icons.view_in_ar_rounded,
+      'color': Color(0xFF7C3AED),
+    },
+    {
+      'key': 'ceph',
+      'ku': 'تیشکی تەنیشتی سەر',
+      'en': 'Cephalometric',
+      'icon': Icons.face_retouching_natural_rounded,
+      'color': Color(0xFF0F766E),
+    },
+    {
+      'key': 'bitewing',
+      'ku': 'تیشکی نێوان ددانەکان',
+      'en': 'Bitewing',
+      'icon': Icons.view_column_rounded,
+      'color': Color(0xFFB45309),
+    },
+    {
+      'key': 'occlusal',
+      'ku': 'تیشکی سەقف و بنی دەم',
+      'en': 'Occlusal',
+      'icon': Icons.hdr_strong_rounded,
+      'color': Color(0xFFBE185D),
+    },
+    {
+      'key': 'clinical',
+      'ku': 'وێنەی کلینیکی',
+      'en': 'Clinical Photos',
+      'icon': Icons.photo_camera_rounded,
+      'color': Color(0xFF047857),
+    },
+  ];
+
+  static const List<int> _upperRight = [18, 17, 16, 15, 14, 13, 12, 11];
+  static const List<int> _upperLeft = [21, 22, 23, 24, 25, 26, 27, 28];
+  static const List<int> _lowerRight = [48, 47, 46, 45, 44, 43, 42, 41];
+  static const List<int> _lowerLeft = [31, 32, 33, 34, 35, 36, 37, 38];
 
   static const Map<String, Color> _conditionColors = {
     'healthy': Color(0xFFFFFFFF),
@@ -143,6 +210,84 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
     return text;
   }
 
+  String _displayDoctorLabel(Map<String, dynamic> item) {
+    final recDocId = (item['doctor_id'] ?? '').toString().trim();
+    if (recDocId.isNotEmpty && recDocId == widget.doctorId) {
+      return _currentDoctorName.isNotEmpty
+          ? '$_currentDoctorName (${_tr('تۆ', 'أنت', 'You')})'
+          : _tr('تۆ (ئەم نۆرینگەیە)', 'أنت (هذه العيادة)', 'You (This Clinic)');
+    }
+    return _tr('پزیشکێکی تر', 'طبيب آخر', 'Another Doctor');
+  }
+
+  Future<void> _verifyAccessCode() async {
+    final phone = _loadedPhone.isNotEmpty
+        ? _loadedPhone
+        : _normalizePhone(_phoneCtrl.text);
+    final code = _accessCodeCtrl.text.trim();
+    if (phone.isEmpty || code.isEmpty) {
+      _snack(
+        _tr('تکایە کۆدی ١٢ کاتژمێری نەخۆش بنووسە', 'أدخل رمز المريض أولاً',
+            'Enter patient access code first'),
+        color: Colors.orange,
+      );
+      return;
+    }
+    setState(() => _verifyingCode = true);
+    try {
+      final client = Supabase.instance.client;
+      final nowUtc = DateTime.now().toUtc();
+      final row = await client
+          .from('renma_dental_access_codes')
+          .select()
+          .eq('patient_phone', phone)
+          .eq('access_code', code)
+          .maybeSingle();
+
+      if (row == null) {
+        if (mounted) setState(() => _verifyingCode = false);
+        _snack(
+          _tr('کۆدەکە هەڵەیە یان بەسەرچووە', 'الرمز غير صحيح أو منتهي الصلاحية',
+              'Invalid or expired code'),
+          color: Colors.redAccent,
+        );
+        return;
+      }
+
+      final expRaw = (row['expires_at'] ?? '').toString();
+      final expDt = DateTime.tryParse(expRaw)?.toUtc();
+      if (expDt != null && expDt.isBefore(nowUtc)) {
+        if (mounted) setState(() => _verifyingCode = false);
+        _snack(
+          _tr('ماوەی ١٢ کاتژمێری ئەم کۆدە تەواو بووە، داوای کۆدی نوێ لە نەخۆش بکە',
+              'انتهت صلاحية هذا الرمز (١٢ ساعة)',
+              'This 12-hour code has expired'),
+          color: Colors.redAccent,
+        );
+        return;
+      }
+
+      final newExpiry = nowUtc.add(const Duration(hours: 12));
+      await client.from('renma_dental_access_codes').update({
+        'granted_doctor_id': widget.doctorId,
+        'expires_at': newExpiry.toIso8601String(),
+      }).eq('id', row['id']);
+
+      _accessCodeCtrl.clear();
+      if (mounted) setState(() => _verifyingCode = false);
+      await _loadChart(silent: true);
+      _snack(
+        _tr('مۆڵەتی بینینی مێژووی تەواوی نەخۆش بۆ ١٢ کاتژمێر کرایەوە ✓',
+            'تم فتح سجل المريض الكامل لمدة ١٢ ساعة ✓',
+            'Full patient history unlocked for 12 hours ✓'),
+        color: _navy,
+      );
+    } catch (e) {
+      if (mounted) setState(() => _verifyingCode = false);
+      _snack('$e', color: Colors.redAccent);
+    }
+  }
+
   String _formatDateTime(dynamic raw) {
     final dt = DateTime.tryParse((raw ?? '').toString())?.toLocal();
     if (dt == null) return '';
@@ -158,6 +303,7 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
   void dispose() {
     _phoneCtrl.dispose();
     _nameCtrl.dispose();
+    _accessCodeCtrl.dispose();
     super.dispose();
   }
 
@@ -192,24 +338,46 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
     try {
       final client = Supabase.instance.client;
 
+      // 1. Check if current doctor has an active 12-hour access grant for this patient
+      bool hasGlobalAccess = false;
+      DateTime? accessExpiresAt;
+      try {
+        final nowIso = DateTime.now().toUtc().toIso8601String();
+        final grantRow = await client
+            .from('renma_dental_access_codes')
+            .select()
+            .eq('patient_phone', phone)
+            .eq('granted_doctor_id', widget.doctorId)
+            .gt('expires_at', nowIso)
+            .order('expires_at', ascending: false)
+            .limit(1)
+            .maybeSingle();
+        if (grantRow != null) {
+          hasGlobalAccess = true;
+          accessExpiresAt =
+              DateTime.tryParse((grantRow['expires_at'] ?? '').toString())
+                  ?.toLocal();
+        }
+      } catch (_) {}
+
+      // 2. Fetch all chart records, history, and X-rays for this phone
       final chartRows = await client
           .from('renma_dental_chart_records')
           .select()
           .eq('patient_phone', phone)
           .order('updated_at', ascending: true);
+      final allChartList = List<Map<String, dynamic>>.from(chartRows);
 
-      final chartList = List<Map<String, dynamic>>.from(chartRows);
-
-      List<Map<String, dynamic>> historyList = [];
+      List<Map<String, dynamic>> allHistoryList = [];
       try {
         final histRows = await client
             .from('renma_dental_treatment_history')
             .select()
             .eq('patient_phone', phone)
             .order('created_at', ascending: false);
-        historyList = List<Map<String, dynamic>>.from(histRows);
+        allHistoryList = List<Map<String, dynamic>>.from(histRows);
       } catch (_) {
-        historyList = chartList.reversed
+        allHistoryList = allChartList.reversed
             .map((item) => <String, dynamic>{
                   ...item,
                   'created_at': item['updated_at'],
@@ -217,51 +385,56 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
             .toList();
       }
 
-      final missingDoctorIds = <String>{};
-      for (final row in [...chartList, ...historyList]) {
-        final dName = (row['doctor_name'] ?? '').toString().trim();
+      List<Map<String, dynamic>> allXrayList = [];
+      try {
+        final xrayRows = await client
+            .from('renma_dental_xrays')
+            .select()
+            .eq('patient_phone', phone)
+            .order('created_at', ascending: false);
+        allXrayList = List<Map<String, dynamic>>.from(xrayRows);
+      } catch (_) {}
+
+      // Detect if other doctors have records for this patient
+      bool hasOtherDocs = false;
+      for (final row in [...allChartList, ...allHistoryList, ...allXrayList]) {
         final dId = (row['doctor_id'] ?? '').toString().trim();
-        if (dName.isEmpty && dId.isNotEmpty) {
-          missingDoctorIds.add(dId);
+        if (dId.isNotEmpty && dId != widget.doctorId) {
+          hasOtherDocs = true;
+          break;
         }
       }
-      final docNameMap = <String, String>{};
-      for (final docId in missingDoctorIds) {
-        try {
-          final dRow = await client
-              .from('doctors')
-              .select('name')
-              .eq('id', docId)
-              .maybeSingle();
-          final name = (dRow?['name'] ?? '').toString().trim();
-          if (name.isNotEmpty) docNameMap[docId] = name;
-        } catch (_) {}
-      }
+
+      // Filter: if no 12-hour global access, show only this doctor's own records
+      final chartList = hasGlobalAccess
+          ? allChartList
+          : allChartList
+              .where((r) => (r['doctor_id'] ?? '').toString() == widget.doctorId)
+              .toList();
+      final historyList = hasGlobalAccess
+          ? allHistoryList
+          : allHistoryList
+              .where((r) => (r['doctor_id'] ?? '').toString() == widget.doctorId)
+              .toList();
+      final xrayList = hasGlobalAccess
+          ? allXrayList
+          : allXrayList
+              .where((r) => (r['doctor_id'] ?? '').toString() == widget.doctorId)
+              .toList();
 
       final map = <int, Map<String, dynamic>>{};
       String foundPatientName = '';
 
       for (final item in chartList) {
-        final dId = (item['doctor_id'] ?? '').toString();
-        if ((item['doctor_name'] ?? '').toString().trim().isEmpty &&
-            docNameMap.containsKey(dId)) {
-          item['doctor_name'] = docNameMap[dId];
-        }
         final numVal = int.tryParse('${item['tooth_number']}');
         if (numVal != null) map[numVal] = item;
-
         final pName = (item['patient_name'] ?? '').toString().trim();
         if (pName.isNotEmpty && pName != phone) {
           foundPatientName = pName;
         }
       }
 
-      for (final item in historyList) {
-        final dId = (item['doctor_id'] ?? '').toString();
-        if ((item['doctor_name'] ?? '').toString().trim().isEmpty &&
-            docNameMap.containsKey(dId)) {
-          item['doctor_name'] = docNameMap[dId];
-        }
+      for (final item in allHistoryList) {
         if (foundPatientName.isEmpty) {
           final pName = (item['patient_name'] ?? '').toString().trim();
           if (pName.isNotEmpty && pName != phone) {
@@ -278,7 +451,11 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
       setState(() {
         _toothMap = map;
         _history = historyList;
+        _xrays = xrayList;
         _loadedPhone = phone;
+        _hasOtherDoctorsData = hasOtherDocs;
+        _hasGlobalAccess = hasGlobalAccess;
+        _accessExpiresAt = accessExpiresAt;
         _loading = false;
       });
 
@@ -327,7 +504,7 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
     final toothHistory = _history
         .where((h) => int.tryParse('${h['tooth_number']}') == toothNumber)
         .toList();
-    String selectedCondition = (existing?['condition'] ?? 'healthy').toString();
+    String selectedCondition = _activeCondition ?? (existing?['condition'] ?? 'healthy').toString();
     final notesCtrl =
         TextEditingController(text: (existing?['notes'] ?? '').toString());
     bool saving = false;
@@ -400,7 +577,7 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
                       const SizedBox(height: 8),
                       ...toothHistory.take(5).map((h) {
                         final hCond = (h['condition'] ?? 'healthy').toString();
-                        final hDoc = (h['doctor_name'] ?? '').toString().trim();
+                        final hDoc = _displayDoctorLabel(h);
                         final hNote = (h['notes'] ?? '').toString().trim();
                         final hDate =
                             _formatDateTime(h['created_at'] ?? h['updated_at']);
@@ -540,6 +717,857 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
     notesCtrl.dispose();
   }
 
+  Widget _buildToothTile(int number) {
+    final rec = _toothMap[number];
+    final cond = (rec?['condition'] ?? 'healthy').toString();
+    final noteText = (rec?['notes'] ?? '').toString().trim();
+    final docName = rec != null ? _displayDoctorLabel(rec) : '';
+    final hasNote = noteText.isNotEmpty;
+    final isUpper = number < 30;
+    final lastDigit = number % 10;
+    final toothKind = lastDigit >= 6
+        ? 'molar'
+        : (lastDigit >= 4 ? 'premolar' : 'incisor');
+    final fillColor = _conditionColors[cond] ?? Colors.white;
+    final isHealthy = cond == 'healthy' || fillColor == Colors.white;
+    final tooltipText = [
+      '$number • ${_conditionLabel(cond)}',
+      if (docName.isNotEmpty) docName,
+      if (noteText.isNotEmpty) noteText,
+    ].join('\n');
+
+    return _RenmaInteractiveToothTile(
+      number: number,
+      condition: cond,
+      fillColor: fillColor,
+      isHealthy: isHealthy,
+      isUpper: isUpper,
+      toothKind: toothKind,
+      hasNote: hasNote,
+      tooltip: tooltipText,
+      onTap: () => _editToothDialog(number),
+    );
+  }
+
+  Widget _buildJawArch({
+    required bool isUpper,
+    required String title,
+    required List<int> rightTeeth,
+    required List<int> leftTeeth,
+  }) {
+    final allTeeth = [...rightTeeth, ...leftTeeth];
+    return Column(
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.25),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: Colors.white24),
+          ),
+          child: Text(
+            title,
+            style: const TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w900,
+              color: Colors.white,
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: SizedBox(
+            height: 118,
+            child: Row(
+              crossAxisAlignment:
+                  isUpper ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+              children: [
+                for (var i = 0; i < allTeeth.length; i++) ...[
+                  if (i == rightTeeth.length) const SizedBox(width: 16),
+                  Builder(
+                    builder: (_) {
+                      final dist = (i - (allTeeth.length / 2 - 0.5)).abs();
+                      final offset = dist * dist * 0.42;
+                      return Transform.translate(
+                        offset: Offset(0, isUpper ? offset : -offset),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2.5),
+                          child: _buildToothTile(allTeeth[i]),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Map<String, dynamic> _xrayTypeMeta(String key) {
+    return _xrayTypes.firstWhere(
+      (t) => t['key'] == key,
+      orElse: () => _xrayTypes.first,
+    );
+  }
+
+  Uint8List? _decodeDataUrlBytes(String raw) {
+    try {
+      final idx = raw.indexOf('base64,');
+      final b64 = idx >= 0 ? raw.substring(idx + 7) : raw;
+      return base64Decode(b64);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<String?> _pickCompressedImageDataUrl() async {
+    if (!kIsWeb) return null;
+    final completer = Completer<String?>();
+    final input = html.FileUploadInputElement()..accept = 'image/*';
+    input.onChange.listen((_) {
+      final file = input.files?.isNotEmpty == true ? input.files!.first : null;
+      if (file == null) {
+        if (!completer.isCompleted) completer.complete(null);
+        return;
+      }
+      final reader = html.FileReader();
+      reader.onLoadEnd.listen((_) {
+        final rawResult = reader.result?.toString();
+        if (rawResult == null || rawResult.isEmpty) {
+          if (!completer.isCompleted) completer.complete(null);
+          return;
+        }
+        final img = html.ImageElement();
+        img.onLoad.listen((_) {
+          try {
+            const maxDim = 1600;
+            int w = img.naturalWidth;
+            int h = img.naturalHeight;
+            if (w <= 0 || h <= 0) {
+              if (!completer.isCompleted) completer.complete(rawResult);
+              return;
+            }
+            if (w > maxDim || h > maxDim) {
+              if (w >= h) {
+                h = (h * maxDim / w).round();
+                w = maxDim;
+              } else {
+                w = (w * maxDim / h).round();
+                h = maxDim;
+              }
+            }
+            final canvas = html.CanvasElement(width: w, height: h);
+            final ctx = canvas.context2D;
+            ctx.drawImageScaled(img, 0, 0, w, h);
+            final compressed = canvas.toDataUrl('image/jpeg', 0.85);
+            if (!completer.isCompleted) completer.complete(compressed);
+          } catch (_) {
+            if (!completer.isCompleted) completer.complete(rawResult);
+          }
+        });
+        img.onError.listen((_) {
+          if (!completer.isCompleted) completer.complete(rawResult);
+        });
+        img.src = rawResult;
+      });
+      reader.readAsDataUrl(file);
+    });
+    input.click();
+    return completer.future;
+  }
+
+  Future<void> _uploadXrayForType(String typeKey) async {
+    final phone = _normalizePhone(_phoneCtrl.text);
+    if (phone.isEmpty) {
+      _snack(
+        _tr('سەرەتا ژمارە مۆبایلی نەخۆش بنووسە', 'أدخل رقم هاتف المريض أولاً',
+            'Enter patient phone first'),
+        color: Colors.orange,
+      );
+      return;
+    }
+    if (_phoneCtrl.text.trim() != phone) {
+      _phoneCtrl.text = phone;
+    }
+
+    final dataUrl = await _pickCompressedImageDataUrl();
+    if (dataUrl == null || dataUrl.isEmpty || !mounted) return;
+
+    final meta = _xrayTypeMeta(typeKey);
+    final noteCtrl = TextEditingController();
+    bool saving = false;
+
+    final savedItem = await showDialog<Map<String, dynamic>?>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final previewBytes = _decodeDataUrlBytes(dataUrl);
+          return Directionality(
+            textDirection: TextDirection.rtl,
+            child: AlertDialog(
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20)),
+              title: Row(
+                children: [
+                  Icon(meta['icon'] as IconData,
+                      color: meta['color'] as Color, size: 24),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${meta['ku']} (${meta['en']})',
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w900,
+                              fontSize: 15.5,
+                              color: _navy),
+                        ),
+                        Text(
+                          '${_nameCtrl.text.trim().isEmpty ? phone : _nameCtrl.text.trim()} • $phone',
+                          style: const TextStyle(
+                              fontSize: 11.5, color: Colors.black54),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: 480,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (previewBytes != null)
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(14),
+                          child: Container(
+                            color: Colors.black,
+                            height: 220,
+                            width: double.infinity,
+                            child: Image.memory(
+                              previewBytes,
+                              fit: BoxFit.contain,
+                            ),
+                          ),
+                        ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: noteCtrl,
+                        maxLines: 2,
+                        decoration: InputDecoration(
+                          labelText: _tr('تێبینی لەسەر عەکسەکە (ئارەزوومەندانە)',
+                              'ملاحظات على الأشعة (اختياري)',
+                              'X-Ray Notes (Optional)'),
+                          border: const OutlineInputBorder(),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: saving ? null : () => Navigator.pop(dialogCtx),
+                  child: Text(_tr('پاشگەزبوونەوە', 'إلغاء', 'Cancel')),
+                ),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: _navy),
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          setDialogState(() => saving = true);
+                          try {
+                            final nowIso =
+                                DateTime.now().toUtc().toIso8601String();
+                            final patientName = _nameCtrl.text.trim().isEmpty
+                                ? phone
+                                : _nameCtrl.text.trim();
+                            final doctorName = _currentDoctorName.isNotEmpty
+                                ? _currentDoctorName
+                                : _tr('دکتۆری ددان', 'طبيب أسنان', 'Dentist');
+                            final inserted = await Supabase.instance.client
+                                .from('renma_dental_xrays')
+                                .insert({
+                                  'doctor_id': widget.doctorId,
+                                  'doctor_name': doctorName,
+                                  'patient_phone': phone,
+                                  'patient_name': patientName,
+                                  'xray_type': typeKey,
+                                  'image_data': dataUrl,
+                                  'notes': noteCtrl.text.trim(),
+                                  'created_at': nowIso,
+                                })
+                                .select()
+                                .maybeSingle();
+                            if (dialogCtx.mounted) {
+                              Navigator.pop(
+                                dialogCtx,
+                                inserted != null
+                                    ? Map<String, dynamic>.from(inserted)
+                                    : null,
+                              );
+                            }
+                          } catch (e) {
+                            setDialogState(() => saving = false);
+                            _snack('$e', color: Colors.redAccent);
+                          }
+                        },
+                  icon: const Icon(Icons.cloud_upload_rounded, size: 18),
+                  label: Text(
+                      saving ? '...' : _tr('خەزنکردنی عەکس', 'حفظ الأشعة', 'Save X-Ray')),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    noteCtrl.dispose();
+
+    if (savedItem != null && mounted) {
+      await _loadChart(silent: true);
+      _snack(
+        _tr('عەکسەکە بە سەرکەوتوویی خەزن کرا ✓', 'تم حفظ الأشعة بنجاح ✓',
+            'X-Ray saved ✓'),
+        color: _navy,
+      );
+      final updatedList =
+          _xrays.where((x) => (x['xray_type'] ?? '') == typeKey).toList();
+      if (updatedList.isNotEmpty && mounted) {
+        _openXrayFullScreenViewer(typeKey, updatedList);
+      }
+    }
+  }
+
+  Future<void> _openXrayFullScreenViewer(
+    String typeKey,
+    List<Map<String, dynamic>> items,
+  ) async {
+    final meta = _xrayTypeMeta(typeKey);
+    final transformCtrl = TransformationController();
+    int activeIndex = 0;
+    double currentScale = 1.0;
+
+    void setZoom(double scale) {
+      currentScale = scale.clamp(0.5, 6.0);
+      transformCtrl.value = Matrix4.identity()..scale(currentScale);
+    }
+
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'XRayViewer',
+      barrierColor: Colors.black.withValues(alpha: 0.94),
+      pageBuilder: (dialogCtx, _, __) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final current = items[activeIndex.clamp(0, items.length - 1)];
+          final bytes =
+              _decodeDataUrlBytes((current['image_data'] ?? '').toString());
+          final docName = _displayDoctorLabel(current);
+          final note = (current['notes'] ?? '').toString().trim();
+          final dateStr = _formatDateTime(current['created_at']);
+
+          return Material(
+            color: Colors.black,
+            child: SafeArea(
+              child: Directionality(
+                textDirection: TextDirection.rtl,
+                child: Column(
+                  children: [
+                    // Top Full-Screen Toolbar
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
+                      color: const Color(0xFF0F172A),
+                      child: Row(
+                        children: [
+                          Icon(meta['icon'] as IconData,
+                              color: Colors.white, size: 22),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${meta['ku']}  •  ${meta['en']}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 15,
+                                  ),
+                                ),
+                                Text(
+                                  '${docName.isEmpty ? '' : '$docName  •  '}$dateStr${note.isNotEmpty ? '  •  $note' : ''}',
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 12,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ),
+                          ),
+                          // Zoom controls
+                          IconButton(
+                            tooltip: _tr('گەورەکردن (Zoom In)', 'تكبير', 'Zoom In'),
+                            onPressed: () =>
+                                setDialogState(() => setZoom(currentScale + 0.5)),
+                            icon: const Icon(Icons.zoom_in_rounded,
+                                color: Colors.white),
+                          ),
+                          IconButton(
+                            tooltip: _tr('بچووککردنەوە (Zoom Out)', 'تصغير', 'Zoom Out'),
+                            onPressed: () =>
+                                setDialogState(() => setZoom(currentScale - 0.5)),
+                            icon: const Icon(Icons.zoom_out_rounded,
+                                color: Colors.white),
+                          ),
+                          IconButton(
+                            tooltip: _tr('قەبارەی ئاسایی', 'إعادة ضبط', 'Reset Zoom'),
+                            onPressed: () => setDialogState(() => setZoom(1.0)),
+                            icon: const Icon(Icons.fit_screen_rounded,
+                                color: Colors.white),
+                          ),
+                          IconButton(
+                            tooltip: _tr('داونلۆدکردنی عەکس', 'تحميل الأشعة', 'Download X-Ray'),
+                            onPressed: () {
+                              if (!kIsWeb) return;
+                              final dataUrl = (current['image_data'] ?? '').toString();
+                              if (dataUrl.isEmpty) return;
+                              final phone = _loadedPhone.isNotEmpty
+                                  ? _loadedPhone
+                                  : _normalizePhone(_phoneCtrl.text);
+                              final fileName = 'RENMA_${typeKey.toUpperCase()}_${phone}_${activeIndex + 1}.jpg';
+                              html.AnchorElement(href: dataUrl)
+                                ..setAttribute('download', fileName)
+                                ..click();
+                              _snack(
+                                _tr('عەکسەکە داگیرا ✓', 'تم تحميل الأشعة ✓', 'X-Ray downloaded ✓'),
+                                color: _navy,
+                              );
+                            },
+                            icon: const Icon(Icons.download_rounded,
+                                color: Color(0xFF34D399)),
+                          ),
+                          const SizedBox(width: 6),
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: _navy,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 8),
+                            ),
+                            onPressed: () {
+                              Navigator.pop(dialogCtx);
+                              _uploadXrayForType(typeKey);
+                            },
+                            icon: const Icon(Icons.add_a_photo_rounded, size: 17),
+                            label: Text(_tr('+ زیادکردن', '+ إضافة', '+ Add')),
+                          ),
+                          const SizedBox(width: 6),
+                          IconButton(
+                            tooltip: _tr('سڕینەوەی ئەم عەکسە', 'حذف الأشعة', 'Delete'),
+                            onPressed: () async {
+                              final id = current['id'];
+                              if (id == null) return;
+                              try {
+                                await Supabase.instance.client
+                                    .from('renma_dental_xrays')
+                                    .delete()
+                                    .eq('id', id);
+                                items.removeAt(activeIndex);
+                                await _loadChart(silent: true);
+                                if (items.isEmpty) {
+                                  if (dialogCtx.mounted) {
+                                    Navigator.pop(dialogCtx);
+                                  }
+                                } else {
+                                  setDialogState(() {
+                                    activeIndex = activeIndex.clamp(
+                                        0, items.length - 1);
+                                    setZoom(1.0);
+                                  });
+                                }
+                              } catch (e) {
+                                _snack('$e', color: Colors.redAccent);
+                              }
+                            },
+                            icon: const Icon(Icons.delete_outline_rounded,
+                                color: Colors.redAccent),
+                          ),
+                          IconButton(
+                            tooltip: _tr('داخستن', 'إغلاق', 'Close'),
+                            onPressed: () => Navigator.pop(dialogCtx),
+                            icon: const Icon(Icons.close_rounded,
+                                color: Colors.white, size: 26),
+                          ),
+                        ],
+                      ),
+                    ),
+                    // Full-screen interactive zoomable image canvas
+                    Expanded(
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: bytes == null
+                            ? Center(
+                                child: Text(
+                                  _tr('وێنەکە نەکرایەوە', 'تعذر فتح الصورة',
+                                      'Could not load image'),
+                                  style: const TextStyle(color: Colors.white70),
+                                ),
+                              )
+                            : InteractiveViewer(
+                                transformationController: transformCtrl,
+                                minScale: 0.5,
+                                maxScale: 6.0,
+                                panEnabled: true,
+                                scaleEnabled: true,
+                                child: Center(
+                                  child: Image.memory(
+                                    bytes,
+                                    fit: BoxFit.contain,
+                                  ),
+                                ),
+                              ),
+                      ),
+                    ),
+                    // Bottom thumbnail switcher if multiple X-rays exist for this type
+                    if (items.length > 1)
+                      Container(
+                        height: 82,
+                        color: const Color(0xFF0F172A),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: items.length,
+                          separatorBuilder: (_, __) =>
+                              const SizedBox(width: 8),
+                          itemBuilder: (_, idx) {
+                            final thumbBytes = _decodeDataUrlBytes(
+                                (items[idx]['image_data'] ?? '').toString());
+                            final isAct = idx == activeIndex;
+                            return GestureDetector(
+                              onTap: () => setDialogState(() {
+                                activeIndex = idx;
+                                setZoom(1.0);
+                              }),
+                              child: Container(
+                                width: 84,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: isAct
+                                        ? const Color(0xFF10B981)
+                                        : Colors.white24,
+                                    width: isAct ? 2.5 : 1,
+                                  ),
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: thumbBytes != null
+                                    ? Image.memory(thumbBytes,
+                                        fit: BoxFit.cover)
+                                    : const Icon(Icons.image_rounded,
+                                        color: Colors.white38),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    transformCtrl.dispose();
+  }
+
+  Widget _buildXraysHorizontalBar() {
+    return Container(
+      margin: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF4F9F7),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: _navy.withValues(alpha: 0.35), width: 1.4),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: _navy,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.medical_information_rounded,
+                    color: Colors.white, size: 19),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _tr('عەکس و تیشکەکانی ددان (کلیک بکە بۆ بینینی فول سکرین و زووم)',
+                          'أشعة وصور الأسنان (اضغط للعرض بملء الشاشة والتكبير)',
+                          'Dental X-Rays & Imaging (Tap for Full Screen & Zoom)'),
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
+                        color: _navy,
+                      ),
+                    ),
+                    Text(
+                      _tr('هەر جۆرێک عەکسی تێدابێت یەکسەر دەکرێتەوە، ئەگەر بەتاڵ بێت دەتوانیت عەکس زیاد بکەیت',
+                          'اضغط على أي نوع لفتح الأشعة مباشرة أو رفع صورة جديدة',
+                          'Opens saved X-ray immediately, or lets you upload a new one'),
+                      style: const TextStyle(
+                          fontSize: 11.5, color: Colors.black54),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Directionality(
+            textDirection: TextDirection.rtl,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: _xrayTypes.map((meta) {
+                  final key = meta['key'] as String;
+                  final ku = meta['ku'] as String;
+                  final en = meta['en'] as String;
+                  final icon = meta['icon'] as IconData;
+                  final color = meta['color'] as Color;
+                  final items = _xrays
+                      .where((x) => (x['xray_type'] ?? '') == key)
+                      .toList();
+                  final hasImages = items.isNotEmpty;
+
+                  return Padding(
+                    padding: const EdgeInsets.only(left: 10),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: _uploadingXray
+                          ? null
+                          : () {
+                              if (hasImages) {
+                                _openXrayFullScreenViewer(key, items);
+                              } else {
+                                _uploadXrayForType(key);
+                              }
+                            },
+                      child: Container(
+                        width: 158,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 11),
+                        decoration: BoxDecoration(
+                          color: hasImages
+                              ? color.withValues(alpha: 0.10)
+                              : Colors.white,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: hasImages ? color : _border,
+                            width: hasImages ? 1.8 : 1.2,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.04),
+                              blurRadius: 6,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(6),
+                                  decoration: BoxDecoration(
+                                    color: color.withValues(alpha: 0.15),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Icon(icon, color: color, size: 19),
+                                ),
+                                if (hasImages)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 7, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: color,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      '${items.length}',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                    ),
+                                  )
+                                else
+                                  Icon(Icons.add_circle_outline_rounded,
+                                      size: 18,
+                                      color: color.withValues(alpha: 0.65)),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              ku,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w900,
+                                color: hasImages ? color : Colors.black87,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              en,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.black54,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAccessCodeBanner() {
+    if (!_hasSearched || _loadedPhone.isEmpty) return const SizedBox.shrink();
+
+    if (_hasGlobalAccess && _accessExpiresAt != null) {
+      final hh = _accessExpiresAt!.hour.toString().padLeft(2, '0');
+      final mm = _accessExpiresAt!.minute.toString().padLeft(2, '0');
+      return Container(
+        margin: const EdgeInsets.only(top: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: const Color(0xFFECFDF5),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: _navy.withValues(alpha: 0.45)),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.verified_user_rounded, color: _navy, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                _tr(
+                  'مۆڵەتی ١٢ کاتژمێری چالاکە تا کاتژمێر $hh:$mm • مێژووی پزیشکانی تر بەبێ ناوی پزیشک کراوەتەوە',
+                  'صلاحية ١٢ ساعة نشطة حتى الساعة $hh:$mm • تم فتح السجل الكامل بدون أسماء الأطباء',
+                  '12-hour access active until $hh:$mm • Full history unlocked (doctor names hidden)',
+                ),
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: _navy,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (!_hasOtherDoctorsData) return const SizedBox.shrink();
+
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFF59E0B), width: 1.4),
+      ),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          const Icon(Icons.lock_clock_rounded,
+              color: Color(0xFFD97706), size: 22),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Text(
+              _tr(
+                'ئەم نەخۆشە تۆماری پزیشکانی تری هەیە. بۆ بینینی کار و عەکسەکانی پزیشکانی تر (بەبێ ناوی پزیشک)، کۆدی ١٢ کاتژمێری نەخۆش بنووسە:',
+                'لهذا المريض سجلات لدى أطباء آخرين. لعرضها لمدة ١٢ ساعة أدخل رمز المريض:',
+                'This patient has records from other doctors. Enter the patient 12-hour code to unlock:',
+              ),
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF92400E),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 150,
+            child: TextField(
+              controller: _accessCodeCtrl,
+              keyboardType: TextInputType.number,
+              onSubmitted: (_) => _verifyAccessCode(),
+              decoration: InputDecoration(
+                labelText: _tr('کۆدی نەخۆش', 'رمز المريض', 'Patient Code'),
+                border: const OutlineInputBorder(),
+                isDense: true,
+                filled: true,
+                fillColor: Colors.white,
+              ),
+            ),
+          ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFD97706)),
+            onPressed: _verifyingCode ? null : _verifyAccessCode,
+            icon: _verifyingCode
+                ? const SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Colors.white),
+                  )
+                : const Icon(Icons.lock_open_rounded, size: 17),
+            label: Text(_tr('کردنەوە (١٢ کاتژمێر)', 'فتح (١٢ ساعة)', 'Unlock 12h')),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildAllDoctorsHistorySection() {
     if (!_hasSearched && _history.isEmpty) return const SizedBox.shrink();
 
@@ -668,7 +1696,7 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
               final cond = (item['condition'] ?? 'healthy').toString();
               final badgeColor = _conditionColors[cond] ?? Colors.grey;
               final isWhiteBadge = badgeColor == Colors.white;
-              final docName = (item['doctor_name'] ?? '').toString().trim();
+              final docName = _displayDoctorLabel(item);
               final note = (item['notes'] ?? '').toString().trim();
               final dateStr =
                   _formatDateTime(item['created_at'] ?? item['updated_at']);
@@ -914,14 +1942,27 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
               ),
             ],
           ),
+          _buildAccessCodeBanner(),
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,
             runSpacing: 6,
             alignment: WrapAlignment.center,
             children: _conditionColors.entries.map((e) {
-              return Chip(
+              final isSelected = _activeCondition == e.key;
+              final chipColor =
+                  e.value == Colors.white ? _navy : e.value;
+              return ChoiceChip(
+                selected: isSelected,
                 visualDensity: VisualDensity.compact,
+                showCheckmark: true,
+                checkmarkColor: Colors.white,
+                selectedColor: chipColor,
+                backgroundColor: Colors.white,
+                side: BorderSide(
+                  color: isSelected ? chipColor : _border,
+                  width: isSelected ? 1.8 : 1.1,
+                ),
                 avatar: CircleAvatar(
                   backgroundColor:
                       e.value == Colors.white ? Colors.grey.shade200 : e.value,
@@ -929,20 +1970,94 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
                 ),
                 label: Text(
                   _conditionLabel(e.key),
-                  style: const TextStyle(
-                      fontSize: 12, fontWeight: FontWeight.w700),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: isSelected ? Colors.white : Colors.black87,
+                  ),
                 ),
+                onSelected: (selected) {
+                  setState(() {
+                    _activeCondition = selected ? e.key : null;
+                  });
+                },
               );
             }).toList(),
           ),
           const SizedBox(height: 14),
-          RenmaInteractive3DArchChart(
-            toothMap: _toothMap,
-            conditionColors: _conditionColors,
-            conditionLabel: _conditionLabel,
-            tr: _tr,
-            onToothTap: (fdiNumber) => _editToothDialog(fdiNumber),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
+            decoration: BoxDecoration(
+              gradient: const RadialGradient(
+                center: Alignment(0, 0),
+                radius: 1.15,
+                colors: [
+                  Color(0xFF4A1826),
+                  Color(0xFF7B2B3F),
+                  Color(0xFFD68C9E),
+                  Color(0xFFF7DDE4),
+                ],
+                stops: [0.0, 0.32, 0.72, 1.0],
+              ),
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(color: const Color(0xFFC97B8E), width: 2.2),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF3E121E).withValues(alpha: 0.28),
+                  blurRadius: 24,
+                  spreadRadius: 2,
+                  offset: const Offset(0, 12),
+                ),
+              ],
+            ),
+            child: Column(
+              children: [
+                Transform(
+                  alignment: Alignment.center,
+                  transform: Matrix4.identity()
+                    ..setEntry(3, 2, 0.0012)
+                    ..rotateX(0.10),
+                  child: _buildJawArch(
+                    isUpper: true,
+                    title: _tr('شەویلگەی سەرەوە (3D)', 'الفك العلوي (3D)',
+                        'Upper Jaw (3D)'),
+                    rightTeeth: _upperRight,
+                    leftTeeth: _upperLeft,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Container(
+                  height: 8,
+                  margin: const EdgeInsets.symmetric(horizontal: 36),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(999),
+                    gradient: LinearGradient(
+                      colors: [
+                        Colors.white.withValues(alpha: 0.08),
+                        Colors.white.withValues(alpha: 0.45),
+                        Colors.white.withValues(alpha: 0.08),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Transform(
+                  alignment: Alignment.center,
+                  transform: Matrix4.identity()
+                    ..setEntry(3, 2, 0.0012)
+                    ..rotateX(-0.10),
+                  child: _buildJawArch(
+                    isUpper: false,
+                    title: _tr('شەویلگەی خوارەوە (3D)', 'الفك السفلي (3D)',
+                        'Lower Jaw (3D)'),
+                    rightTeeth: _lowerRight,
+                    leftTeeth: _lowerLeft,
+                  ),
+                ),
+              ],
+            ),
           ),
+          _buildXraysHorizontalBar(),
           _buildAllDoctorsHistorySection(),
         ],
       ),
@@ -5750,7 +6865,6 @@ class RenmaPatientDentalTicketsBox extends StatefulWidget {
 class _RenmaPatientDentalTicketsBoxState
     extends State<RenmaPatientDentalTicketsBox> {
   static const Color _navy = Color(0xFF079447);
-  static const Color _navyLight = Color(0xFF14775C);
   static const Color _green = Color(0xFF079447);
   static const Color _border = Color(0xFFDCE6F3);
 
@@ -6019,566 +7133,114 @@ class _RenmaPatientDentalTicketsBoxState
 
 
 // ============================================================================
-// 3. INTERACTIVE 3D TRANSLUCENT ARCH & NERVES DENTAL CHART (1–32 / FDI)
+// 3. 3D ANATOMICAL TOOTH WIDGET & PAINTER
 // ============================================================================
-class _RenmaArchToothSpec {
-  const _RenmaArchToothSpec({
-    required this.universal,
-    required this.fdi,
-    required this.x,
-    required this.y,
-    required this.width,
-    required this.height,
-    required this.angleDeg,
+class _RenmaInteractiveToothTile extends StatefulWidget {
+  const _RenmaInteractiveToothTile({
+    required this.number,
+    required this.condition,
+    required this.fillColor,
+    required this.isHealthy,
     required this.isUpper,
-    required this.kind,
+    required this.toothKind,
+    required this.hasNote,
+    required this.tooltip,
+    required this.onTap,
   });
 
-  final int universal;
-  final int fdi;
-  final double x;
-  final double y;
-  final double width;
-  final double height;
-  final double angleDeg;
+  final int number;
+  final String condition;
+  final Color fillColor;
+  final bool isHealthy;
   final bool isUpper;
-  final String kind;
+  final String toothKind;
+  final bool hasNote;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  State<_RenmaInteractiveToothTile> createState() =>
+      _RenmaInteractiveToothTileState();
 }
 
-class RenmaInteractive3DArchChart extends StatefulWidget {
-  const RenmaInteractive3DArchChart({
-    super.key,
-    required this.toothMap,
-    required this.conditionColors,
-    required this.conditionLabel,
-    required this.tr,
-    required this.onToothTap,
-  });
-
-  final Map<int, Map<String, dynamic>> toothMap;
-  final Map<String, Color> conditionColors;
-  final String Function(String key) conditionLabel;
-  final String Function(String ku, String ar, String en) tr;
-  final ValueChanged<int> onToothTap;
-
-  @override
-  State<RenmaInteractive3DArchChart> createState() =>
-      _RenmaInteractive3DArchChartState();
-}
-
-class _RenmaInteractive3DArchChartState
-    extends State<RenmaInteractive3DArchChart>
-    with SingleTickerProviderStateMixin {
-  static const double _canvasW = 760.0;
-  static const double _canvasH = 740.0;
-  static const double _cx = _canvasW / 2;
-
-  double _rotX = 0.08;
-  double _rotY = 0.0;
-  double _zoom = 1.0;
-  bool _showNervesAndRoots = true;
-  bool _useUniversalNumbers = true;
-  bool _autoOrbit = false;
-  int? _hoveredFdi;
-
-  late final AnimationController _orbitController;
-
-  late final List<_RenmaArchToothSpec> _teeth = _buildAll32Specs();
-
-  static List<_RenmaArchToothSpec> _buildAll32Specs() {
-    const upperRightHalf = [
-      (u: 8, fdi: 11, dx: -24.0, y: 76.0, w: 45.0, h: 48.0, a: -8.0, k: 'incisor'),
-      (u: 7, fdi: 12, dx: -67.0, y: 90.0, w: 41.0, h: 46.0, a: -22.0, k: 'incisor'),
-      (u: 6, fdi: 13, dx: -105.0, y: 115.0, w: 43.0, h: 48.0, a: -38.0, k: 'canine'),
-      (u: 5, fdi: 14, dx: -136.0, y: 150.0, w: 45.0, h: 46.0, a: -54.0, k: 'premolar'),
-      (u: 4, fdi: 15, dx: -158.0, y: 190.0, w: 46.0, h: 46.0, a: -67.0, k: 'premolar'),
-      (u: 3, fdi: 16, dx: -174.0, y: 237.0, w: 51.0, h: 50.0, a: -78.0, k: 'molar'),
-      (u: 2, fdi: 17, dx: -185.0, y: 286.0, w: 49.0, h: 48.0, a: -84.0, k: 'molar'),
-      (u: 1, fdi: 18, dx: -190.0, y: 332.0, w: 45.0, h: 44.0, a: -88.0, k: 'molar'),
-    ];
-
-    const lowerRightHalf = [
-      (u: 25, fdi: 41, dx: -19.0, y: 626.0, w: 36.0, h: 46.0, a: 4.0, k: 'incisor'),
-      (u: 26, fdi: 42, dx: -56.0, y: 622.0, w: 37.0, h: 46.0, a: 12.0, k: 'incisor'),
-      (u: 27, fdi: 43, dx: -93.0, y: 606.0, w: 40.0, h: 48.0, a: 26.0, k: 'canine'),
-      (u: 28, fdi: 44, dx: -126.0, y: 578.0, w: 43.0, h: 46.0, a: 44.0, k: 'premolar'),
-      (u: 29, fdi: 45, dx: -152.0, y: 541.0, w: 45.0, h: 46.0, a: 60.0, k: 'premolar'),
-      (u: 30, fdi: 46, dx: -170.0, y: 496.0, w: 49.0, h: 48.0, a: 74.0, k: 'molar'),
-      (u: 31, fdi: 47, dx: -182.0, y: 448.0, w: 47.0, h: 46.0, a: 82.0, k: 'molar'),
-      (u: 32, fdi: 48, dx: -188.0, y: 402.0, w: 44.0, h: 43.0, a: 86.0, k: 'molar'),
-    ];
-
-    final list = <_RenmaArchToothSpec>[];
-
-    for (final t in upperRightHalf.reversed) {
-      list.add(_RenmaArchToothSpec(
-        universal: t.u,
-        fdi: t.fdi,
-        x: _cx + t.dx,
-        y: t.y,
-        width: t.w,
-        height: t.h,
-        angleDeg: t.a,
-        isUpper: true,
-        kind: t.k,
-      ));
-    }
-    for (final t in upperRightHalf) {
-      final mirrorU = 17 - t.u;
-      final mirrorFdi = t.fdi + 10;
-      list.add(_RenmaArchToothSpec(
-        universal: mirrorU,
-        fdi: mirrorFdi,
-        x: _cx - t.dx,
-        y: t.y,
-        width: t.w,
-        height: t.h,
-        angleDeg: -t.a,
-        isUpper: true,
-        kind: t.k,
-      ));
-    }
-    for (final t in lowerRightHalf.reversed) {
-      list.add(_RenmaArchToothSpec(
-        universal: t.u,
-        fdi: t.fdi,
-        x: _cx + t.dx,
-        y: t.y,
-        width: t.w,
-        height: t.h,
-        angleDeg: t.a,
-        isUpper: false,
-        kind: t.k,
-      ));
-    }
-    for (final t in lowerRightHalf) {
-      final mirrorU = 49 - t.u;
-      final mirrorFdi = t.fdi - 10;
-      list.add(_RenmaArchToothSpec(
-        universal: mirrorU,
-        fdi: mirrorFdi,
-        x: _cx - t.dx,
-        y: t.y,
-        width: t.w,
-        height: t.h,
-        angleDeg: -t.a,
-        isUpper: false,
-        kind: t.k,
-      ));
-    }
-
-    return list;
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _orbitController = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 7),
-    )..addListener(() {
-        if (_autoOrbit && mounted) {
-          setState(() {
-            final t = _orbitController.value * 2 * math.pi;
-            _rotY = math.sin(t) * 0.42;
-            _rotX = 0.14 + math.cos(t) * 0.16;
-          });
-        }
-      });
-  }
-
-  @override
-  void dispose() {
-    _orbitController.dispose();
-    super.dispose();
-  }
-
-  void _setViewPreset({
-    required double rx,
-    required double ry,
-    double? zoom,
-  }) {
-    setState(() {
-      _autoOrbit = false;
-      _orbitController.stop();
-      _rotX = rx;
-      _rotY = ry;
-      if (zoom != null) _zoom = zoom;
-    });
-  }
-
-  void _toggleAutoOrbit() {
-    setState(() {
-      _autoOrbit = !_autoOrbit;
-      if (_autoOrbit) {
-        _orbitController.repeat();
-      } else {
-        _orbitController.stop();
-      }
-    });
-  }
-
-  Widget _controlButton({
-    required IconData icon,
-    required String label,
-    required VoidCallback onTap,
-    bool active = false,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: active
-              ? const Color(0xFF10B981)
-              : Colors.white.withValues(alpha: 0.10),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: active
-                ? const Color(0xFF34D399)
-                : Colors.white.withValues(alpha: 0.22),
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 15, color: Colors.white),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+class _RenmaInteractiveToothTileState
+    extends State<_RenmaInteractiveToothTile> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
-    final screenWidth = MediaQuery.sizeOf(context).width;
-    final stageHeight = screenWidth >= 900
-        ? 720.0
-        : (screenWidth >= 600 ? 600.0 : 470.0);
+    final width = widget.toothKind == 'molar'
+        ? 58.0
+        : (widget.toothKind == 'premolar' ? 50.0 : 45.0);
+    const height = 104.0;
+    final labelColor = widget.isHealthy
+        ? const Color(0xFF3A312A)
+        : (widget.condition == 'decay' || widget.condition == 'extracted'
+            ? Colors.white
+            : const Color(0xFF0E241E));
 
-    final matrix = Matrix4.identity()
-      ..setEntry(3, 2, 0.0014)
-      ..rotateX(_rotX)
-      ..rotateY(_rotY)
-      ..scale(_zoom, _zoom, _zoom);
-
-    return Container(
-      decoration: BoxDecoration(
-        gradient: const RadialGradient(
-          center: Alignment(0, -0.05),
-          radius: 1.05,
-          colors: [
-            Color(0xFF214054),
-            Color(0xFF162D3C),
-            Color(0xFF0C1A24),
-          ],
-          stops: [0.0, 0.58, 1.0],
-        ),
-        borderRadius: BorderRadius.circular(26),
-        border: Border.all(color: const Color(0xFF2E5870), width: 1.8),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF07131C).withValues(alpha: 0.45),
-            blurRadius: 24,
-            offset: const Offset(0, 12),
-          ),
-        ],
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: [
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.24),
-              border: Border(
-                bottom: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
-              ),
-            ),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    _controlButton(
-                      icon: Icons.center_focus_strong_rounded,
-                      label: widget.tr('پێشەوە', 'أمامي', 'Front'),
-                      onTap: () => _setViewPreset(rx: 0.06, ry: 0.0, zoom: 1.0),
-                    ),
-                    _controlButton(
-                      icon: Icons.threed_rotation_rounded,
-                      label: widget.tr('گۆشەی 3D', 'زاوية 3D', '3D Tilt'),
-                      onTap: () =>
-                          _setViewPreset(rx: 0.34, ry: -0.26, zoom: 1.02),
-                    ),
-                    _controlButton(
-                      icon: Icons.keyboard_arrow_up_rounded,
-                      label: widget.tr('شەویلگەی سەرەوە', 'الفك العلوي', 'Upper'),
-                      onTap: () =>
-                          _setViewPreset(rx: -0.32, ry: 0.0, zoom: 1.15),
-                    ),
-                    _controlButton(
-                      icon: Icons.keyboard_arrow_down_rounded,
-                      label: widget.tr('شەویلگەی خوارەوە', 'الفك السفلي', 'Lower'),
-                      onTap: () => _setViewPreset(rx: 0.36, ry: 0.0, zoom: 1.15),
-                    ),
-                    _controlButton(
-                      icon: _autoOrbit
-                          ? Icons.pause_circle_outline_rounded
-                          : Icons.autorenew_rounded,
-                      label: widget.tr('سووڕانەوەی 3D', 'دوران 3D', '3D Orbit'),
-                      active: _autoOrbit,
-                      onTap: _toggleAutoOrbit,
-                    ),
-                  ],
-                ),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    _controlButton(
-                      icon: Icons.hub_rounded,
-                      label: widget.tr('دەمار و ڕەگ', 'الأعصاب والجذور',
-                          'Nerves & Roots'),
-                      active: _showNervesAndRoots,
-                      onTap: () => setState(
-                          () => _showNervesAndRoots = !_showNervesAndRoots),
-                    ),
-                    _controlButton(
-                      icon: Icons.tag_rounded,
-                      label: _useUniversalNumbers ? '1–32' : 'FDI 11–48',
-                      active: _useUniversalNumbers,
-                      onTap: () => setState(
-                          () => _useUniversalNumbers = !_useUniversalNumbers),
-                    ),
-                    _controlButton(
-                      icon: Icons.zoom_in_rounded,
-                      label: '+',
-                      onTap: () => setState(
-                          () => _zoom = (_zoom + 0.14).clamp(0.72, 1.85)),
-                    ),
-                    _controlButton(
-                      icon: Icons.zoom_out_rounded,
-                      label: '-',
-                      onTap: () => setState(
-                          () => _zoom = (_zoom - 0.14).clamp(0.72, 1.85)),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          GestureDetector(
-            onPanStart: (_) {
-              if (_autoOrbit) {
-                setState(() {
-                  _autoOrbit = false;
-                  _orbitController.stop();
-                });
-              }
-            },
-            onPanUpdate: (details) {
-              setState(() {
-                _rotY = (_rotY - details.delta.dx * 0.0065).clamp(-0.85, 0.85);
-                _rotX = (_rotX + details.delta.dy * 0.0065).clamp(-0.65, 0.65);
-              });
-            },
-            onDoubleTap: () => _setViewPreset(rx: 0.08, ry: 0.0, zoom: 1.0),
-            child: MouseRegion(
-              cursor: SystemMouseCursors.grab,
-              child: SizedBox(
-                width: double.infinity,
-                height: stageHeight,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 10),
-                      child: FittedBox(
-                        fit: BoxFit.contain,
-                        child: Transform(
-                          alignment: Alignment.center,
-                          transform: matrix,
-                          child: SizedBox(
-                            width: _canvasW,
-                            height: _canvasH,
-                            child: Stack(
-                              clipBehavior: Clip.none,
-                              children: [
-                                Positioned.fill(
-                                  child: IgnorePointer(
-                                    child: CustomPaint(
-                                      painter: _Renma3DArchGumAndNervesPainter(
-                                        teeth: _teeth,
-                                        toothMap: widget.toothMap,
-                                        showNervesAndRoots: _showNervesAndRoots,
-                                        rotX: _rotX,
-                                        rotY: _rotY,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                for (final spec in _teeth) _buildToothNode(spec),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      bottom: 10,
-                      child: IgnorePointer(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.35),
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.14),
-                            ),
-                          ),
-                          child: Text(
-                            widget.tr(
-                              'ڕابکێشە بۆ سووڕانەوەی 3D • کلیک لە هەر ددانێک بکە بۆ دەستکاری • دووجار کلیک بۆ ڕێسێت',
-                              'اسحب للتدوير ثلاثي الأبعاد • اضغط على أي سن للتعديل • نقرتان لإعادة الضبط',
-                              'Drag to rotate 3D • Tap any tooth to edit • Double-tap to reset',
-                            ),
-                            style: const TextStyle(
-                              color: Color(0xFFD6E8F5),
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildToothNode(_RenmaArchToothSpec spec) {
-    final rec = widget.toothMap[spec.fdi];
-    final cond = (rec?['condition'] ?? 'healthy').toString();
-    final note = (rec?['notes'] ?? '').toString().trim();
-    final docName = (rec?['doctor_name'] ?? '').toString().trim();
-    final fillColor = widget.conditionColors[cond] ?? Colors.white;
-    final isHealthy = cond == 'healthy' || fillColor == Colors.white;
-    final hovered = _hoveredFdi == spec.fdi;
-    final displayNum =
-        _useUniversalNumbers ? '${spec.universal}' : '${spec.fdi}';
-
-    final tooltipText = [
-      '${widget.tr('ددان', 'سن', 'Tooth')} #${spec.universal} (FDI: ${spec.fdi})',
-      widget.conditionLabel(cond),
-      if (docName.isNotEmpty) docName,
-      if (note.isNotEmpty) note,
-    ].join('\n');
-
-    final boxW = spec.width + 14;
-    final boxH = spec.height + 14;
-
-    return Positioned(
-      left: spec.x - boxW / 2,
-      top: spec.y - boxH / 2,
-      width: boxW,
-      height: boxH,
-      child: Tooltip(
-        message: tooltipText,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (_) => setState(() => _hoveredFdi = spec.fdi),
-          onExit: (_) {
-            if (_hoveredFdi == spec.fdi) setState(() => _hoveredFdi = null);
-          },
-          child: GestureDetector(
-            onTap: () => widget.onToothTap(spec.fdi),
-            child: AnimatedScale(
-              scale: hovered ? 1.18 : 1.0,
-              duration: const Duration(milliseconds: 140),
-              curve: Curves.easeOutCubic,
+    return Tooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOutCubic,
+            transformAlignment: Alignment.center,
+            transform: Matrix4.identity()
+              ..translateByDouble(
+                  0.0, _hovered ? (widget.isUpper ? 5.0 : -5.0) : 0.0, 0.0, 1.0)
+              ..scaleByDouble(
+                  _hovered ? 1.12 : 1.0, _hovered ? 1.12 : 1.0, 1.0, 1.0),
+            child: SizedBox(
+              width: width,
+              height: height,
               child: Stack(
                 alignment: Alignment.center,
                 children: [
-                  Transform.rotate(
-                    angle: spec.angleDeg * math.pi / 180.0,
-                    child: CustomPaint(
-                      size: Size(spec.width, spec.height),
-                      painter: _Renma3DArchToothPainter(
-                        condition: cond,
-                        fillColor: fillColor,
-                        isHealthy: isHealthy,
-                        kind: spec.kind,
-                        hovered: hovered,
-                        lightShiftX: _rotY * 0.6,
-                        lightShiftY: _rotX * 0.6,
+                  CustomPaint(
+                    size: Size(width, height),
+                    painter: _RenmaAnatomicalToothPainter(
+                      condition: widget.condition,
+                      fillColor: widget.fillColor,
+                      isHealthy: widget.isHealthy,
+                      isUpper: widget.isUpper,
+                      toothKind: widget.toothKind,
+                      hovered: _hovered,
+                    ),
+                  ),
+                  Positioned(
+                    top: widget.isUpper ? 58 : 20,
+                    child: Text(
+                      '${widget.number}',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w900,
+                        color: labelColor,
+                        shadows: widget.isHealthy
+                            ? const [
+                                Shadow(color: Colors.white, blurRadius: 3),
+                              ]
+                            : const [
+                                Shadow(color: Color(0x77000000), blurRadius: 3),
+                              ],
                       ),
                     ),
                   ),
-                  Text(
-                    displayNum,
-                    style: TextStyle(
-                      fontSize: spec.kind == 'incisor' && !spec.isUpper
-                          ? 12.5
-                          : 13.5,
-                      fontWeight: FontWeight.w900,
-                      color: isHealthy
-                          ? const Color(0xFF1F242B)
-                          : (cond == 'decay' ||
-                                  cond == 'extracted' ||
-                                  cond == 'crown' ||
-                                  cond == 'filling'
-                              ? Colors.white
-                              : const Color(0xFF0E241E)),
-                      shadows: isHealthy
-                          ? const [
-                              Shadow(color: Colors.white, blurRadius: 4),
-                            ]
-                          : const [
-                              Shadow(color: Color(0x99000000), blurRadius: 4),
-                            ],
-                    ),
-                  ),
-                  if (note.isNotEmpty)
+                  if (widget.hasNote)
                     Positioned(
-                      top: 4,
-                      right: 6,
+                      top: widget.isUpper ? 75 : 6,
                       child: Container(
-                        width: 9,
-                        height: 9,
+                        width: 7.5,
+                        height: 7.5,
                         decoration: BoxDecoration(
                           color: const Color(0xFFF59E0B),
                           shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 1.5),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x88F59E0B),
-                              blurRadius: 6,
-                            ),
-                          ],
+                          border: Border.all(color: Colors.white, width: 1.2),
                         ),
                       ),
                     ),
@@ -6592,529 +7254,223 @@ class _RenmaInteractive3DArchChartState
   }
 }
 
-class _Renma3DArchGumAndNervesPainter extends CustomPainter {
-  const _Renma3DArchGumAndNervesPainter({
-    required this.teeth,
-    required this.toothMap,
-    required this.showNervesAndRoots,
-    required this.rotX,
-    required this.rotY,
-  });
-
-  final List<_RenmaArchToothSpec> teeth;
-  final Map<int, Map<String, dynamic>> toothMap;
-  final bool showNervesAndRoots;
-  final double rotX;
-  final double rotY;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final upperTeeth = teeth.where((t) => t.isUpper).toList();
-    final lowerTeeth = teeth.where((t) => !t.isUpper).toList();
-    final cx = size.width / 2;
-
-    _drawUpperGumArch(canvas, size, cx);
-    _drawLowerGumArch(canvas, size, cx);
-
-    if (showNervesAndRoots) {
-      for (final t in upperTeeth) {
-        _drawToothRoot(canvas, t, cx);
-      }
-      for (final t in lowerTeeth) {
-        _drawToothRoot(canvas, t, cx);
-      }
-
-      _drawArchNerveNetwork(canvas, upperTeeth, cx, isUpper: true);
-      _drawArchNerveNetwork(canvas, lowerTeeth, cx, isUpper: false);
-    }
-
-    _drawGumTranslucentSheen(canvas, size, cx, isUpper: true);
-    _drawGumTranslucentSheen(canvas, size, cx, isUpper: false);
-  }
-
-  Path _buildUpperArchCurve(double cx, {double inset = 0.0}) {
-    final p = Path();
-    p.moveTo(cx - (190 - inset), 336 - inset * 0.15);
-    p.cubicTo(
-      cx - (195 - inset),
-      210,
-      cx - (138 - inset),
-      84 + inset * 0.85,
-      cx,
-      82 + inset * 0.9,
-    );
-    p.cubicTo(
-      cx + (138 - inset),
-      84 + inset * 0.85,
-      cx + (195 - inset),
-      210,
-      cx + (190 - inset),
-      336 - inset * 0.15,
-    );
-    return p;
-  }
-
-  Path _buildLowerArchCurve(double cx, {double expandY = 0.0, double expandX = 0.0}) {
-    final p = Path();
-    p.moveTo(cx - (190 + expandX), 400);
-    p.cubicTo(
-      cx - (206 + expandX),
-      528 + expandY * 0.4,
-      cx - (142 + expandX),
-      658 + expandY,
-      cx,
-      664 + expandY,
-    );
-    p.cubicTo(
-      cx + (142 + expandX),
-      658 + expandY,
-      cx + (206 + expandX),
-      528 + expandY * 0.4,
-      cx + (190 + expandX),
-      400,
-    );
-    return p;
-  }
-
-  void _drawUpperGumArch(Canvas canvas, Size size, double cx) {
-    final archPath = _buildUpperArchCurve(cx, inset: 12);
-
-    canvas.drawPath(
-      archPath.shift(Offset(rotY * 14, 14 + rotX * 10)),
-      Paint()
-        ..color = Colors.black.withValues(alpha: 0.48)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 76
-        ..strokeCap = StrokeCap.round
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 18),
-    );
-
-    canvas.drawPath(
-      archPath,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Color(0xFFD97D8F),
-            Color(0xFFC05F74),
-            Color(0xFF9C4257),
-          ],
-        ).createShader(Rect.fromLTWH(cx - 240, 40, 480, 340))
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 70
-        ..strokeCap = StrokeCap.round,
-    );
-
-    canvas.drawPath(
-      archPath,
-      Paint()
-        ..color = const Color(0xFFEA96A6).withValues(alpha: 0.58)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 52
-        ..strokeCap = StrokeCap.round
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
-    );
-  }
-
-  void _drawLowerGumArch(Canvas canvas, Size size, double cx) {
-    final archPath = _buildLowerArchCurve(cx, expandY: 16, expandX: 6);
-
-    canvas.drawPath(
-      archPath.shift(Offset(rotY * 14, 16 + rotX * 10)),
-      Paint()
-        ..color = Colors.black.withValues(alpha: 0.52)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 92
-        ..strokeCap = StrokeCap.round
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 20),
-    );
-
-    canvas.drawPath(
-      archPath,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Color(0xFFC9687C),
-            Color(0xFFD98092),
-            Color(0xFF964254),
-          ],
-        ).createShader(Rect.fromLTWH(cx - 250, 380, 500, 340))
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 84
-        ..strokeCap = StrokeCap.round,
-    );
-
-    canvas.drawPath(
-      archPath,
-      Paint()
-        ..color = const Color(0xFFE795A6).withValues(alpha: 0.42)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 64
-        ..strokeCap = StrokeCap.round
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
-    );
-  }
-
-  void _drawToothRoot(Canvas canvas, _RenmaArchToothSpec t, double cx) {
-    final rec = toothMap[t.fdi];
-    final cond = (rec?['condition'] ?? 'healthy').toString();
-    if (cond == 'extracted') return;
-
-    final Offset dir;
-    final double rootLen;
-    if (t.isUpper) {
-      final centerTarget = Offset(cx, 265);
-      final v = centerTarget - Offset(t.x, t.y);
-      dir = v.distance > 0 ? v / v.distance : const Offset(0, 1);
-      rootLen = t.kind == 'molar' ? 30.0 : 34.0;
-    } else {
-      final centerFrom = Offset(cx, 445);
-      final v = Offset(t.x, t.y) - centerFrom;
-      final outDir = v.distance > 0 ? v / v.distance : const Offset(0, 1);
-      dir = Offset(outDir.dx * 0.45, (outDir.dy * 0.7 + 0.85)).normalizeOrDown();
-      rootLen = t.kind == 'incisor' ? 56.0 : (t.kind == 'canine' ? 62.0 : 48.0);
-    }
-
-    final start = Offset(t.x, t.y) + dir * (t.height * 0.22);
-    final tip = start + dir * rootLen;
-    final perp = Offset(-dir.dy, dir.dx);
-
-    if (cond == 'implant') {
-      final screwPaint = Paint()
-        ..color = const Color(0xFF94A3B8)
-        ..strokeWidth = 10
-        ..strokeCap = StrokeCap.round;
-      canvas.drawLine(start, tip, screwPaint);
-      final threadPaint = Paint()
-        ..color = const Color(0xFFE2E8F0)
-        ..strokeWidth = 2.0;
-      for (var i = 1; i <= 5; i++) {
-        final p = Offset.lerp(start, tip, i / 6.0)!;
-        canvas.drawLine(p - perp * 6.5, p + perp * 6.5, threadPaint);
-      }
-      return;
-    }
-
-    final rootHalfW = t.kind == 'molar' ? 10.5 : 8.5;
-    final path = Path()
-      ..moveTo(start.dx - perp.dx * rootHalfW, start.dy - perp.dy * rootHalfW)
-      ..quadraticBezierTo(
-        (start.dx + tip.dx) / 2 - perp.dx * (rootHalfW * 0.65),
-        (start.dy + tip.dy) / 2 - perp.dy * (rootHalfW * 0.65),
-        tip.dx,
-        tip.dy,
-      )
-      ..quadraticBezierTo(
-        (start.dx + tip.dx) / 2 + perp.dx * (rootHalfW * 0.65),
-        (start.dy + tip.dy) / 2 + perp.dy * (rootHalfW * 0.65),
-        start.dx + perp.dx * rootHalfW,
-        start.dy + perp.dy * rootHalfW,
-      )
-      ..close();
-
-    final isRootCanal = cond == 'root_canal';
-    final rootGradient = LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: isRootCanal
-          ? const [Color(0xFFFBBF24), Color(0xFFD97706)]
-          : const [Color(0xFFDAB483), Color(0xFFA6784B)],
-    ).createShader(Rect.fromPoints(start, tip).inflate(16));
-
-    canvas.drawPath(
-      path,
-      Paint()
-        ..shader = rootGradient
-        ..colorFilter = ColorFilter.mode(
-          Colors.white.withValues(alpha: t.isUpper ? 0.68 : 0.84),
-          BlendMode.modulate,
-        ),
-    );
-  }
-
-  void _drawArchNerveNetwork(
-    Canvas canvas,
-    List<_RenmaArchToothSpec> archTeeth,
-    double cx, {
-    required bool isUpper,
-  }) {
-    final trunk = isUpper
-        ? _buildUpperArchCurve(cx, inset: 34)
-        : _buildLowerArchCurve(cx, expandY: 32, expandX: 12);
-
-    canvas.drawPath(
-      trunk,
-      Paint()
-        ..color = const Color(0xFFF59E0B).withValues(alpha: 0.55)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 7.5
-        ..strokeCap = StrokeCap.round
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
-    );
-
-    canvas.drawPath(
-      trunk,
-      Paint()
-        ..color = const Color(0xFFFDE047).withValues(alpha: 0.92)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.6
-        ..strokeCap = StrokeCap.round,
-    );
-
-    for (final t in archTeeth) {
-      final rec = toothMap[t.fdi];
-      final cond = (rec?['condition'] ?? 'healthy').toString();
-      if (cond == 'extracted') continue;
-
-      final isRootCanal = cond == 'root_canal';
-      final branchColor =
-          isRootCanal ? const Color(0xFFFF6B00) : const Color(0xFFFDE047);
-
-      final Offset trunkAnchor;
-      if (isUpper) {
-        final centerTarget = Offset(cx, 265);
-        final v = centerTarget - Offset(t.x, t.y);
-        final dir = v.distance > 0 ? v / v.distance : const Offset(0, 1);
-        trunkAnchor = Offset(t.x, t.y) + dir * 36;
-      } else {
-        final centerFrom = Offset(cx, 445);
-        final v = Offset(t.x, t.y) - centerFrom;
-        final outDir = v.distance > 0 ? v / v.distance : const Offset(0, 1);
-        final dir =
-            Offset(outDir.dx * 0.45, (outDir.dy * 0.7 + 0.85)).normalizeOrDown();
-        trunkAnchor = Offset(t.x, t.y) + dir * 56;
-      }
-
-      final mid = Offset.lerp(trunkAnchor, Offset(t.x, t.y), 0.52)! +
-          Offset(t.x < cx ? 5 : -5, isUpper ? 4 : -4);
-
-      final branch = Path()
-        ..moveTo(trunkAnchor.dx, trunkAnchor.dy)
-        ..quadraticBezierTo(mid.dx, mid.dy, t.x, t.y);
-
-      canvas.drawPath(
-        branch,
-        Paint()
-          ..color = branchColor.withValues(alpha: isRootCanal ? 0.85 : 0.45)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = isRootCanal ? 4.5 : 3.0
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5),
-      );
-      canvas.drawPath(
-        branch,
-        Paint()
-          ..color = branchColor.withValues(alpha: 0.92)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = isRootCanal ? 2.0 : 1.35,
-      );
-    }
-  }
-
-  void _drawGumTranslucentSheen(
-    Canvas canvas,
-    Size size,
-    double cx, {
-    required bool isUpper,
-  }) {
-    final sheenPath = isUpper
-        ? _buildUpperArchCurve(cx, inset: 22)
-        : _buildLowerArchCurve(cx, expandY: 4, expandX: 2);
-
-    canvas.drawPath(
-      sheenPath,
-      Paint()
-        ..color = Colors.white.withValues(alpha: 0.17)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 10
-        ..strokeCap = StrokeCap.round
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _Renma3DArchGumAndNervesPainter old) {
-    return old.toothMap != toothMap ||
-        old.showNervesAndRoots != showNervesAndRoots ||
-        old.rotX != rotX ||
-        old.rotY != rotY;
-  }
-}
-
-extension _RenmaOffsetNorm on Offset {
-  Offset normalizeOrDown() {
-    final d = distance;
-    return d > 0.0001 ? this / d : const Offset(0, 1);
-  }
-}
-
-class _Renma3DArchToothPainter extends CustomPainter {
-  const _Renma3DArchToothPainter({
+class _RenmaAnatomicalToothPainter extends CustomPainter {
+  const _RenmaAnatomicalToothPainter({
     required this.condition,
     required this.fillColor,
     required this.isHealthy,
-    required this.kind,
+    required this.isUpper,
+    required this.toothKind,
     required this.hovered,
-    required this.lightShiftX,
-    required this.lightShiftY,
   });
 
   final String condition;
   final Color fillColor;
   final bool isHealthy;
-  final String kind;
+  final bool isUpper;
+  final String toothKind;
   final bool hovered;
-  final double lightShiftX;
-  final double lightShiftY;
 
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
+
+    final rootPath = Path();
+    final crownPath = Path();
+    final gumPath = Path();
+
+    if (isUpper) {
+      final splitY = h * 0.46;
+      if (toothKind == 'molar') {
+        rootPath.moveTo(w * 0.16, splitY + 5);
+        rootPath.quadraticBezierTo(w * 0.14, h * 0.12, w * 0.28, h * 0.04);
+        rootPath.quadraticBezierTo(w * 0.38, h * 0.19, w * 0.45, splitY + 3);
+        rootPath.lineTo(w * 0.55, splitY + 3);
+        rootPath.quadraticBezierTo(w * 0.62, h * 0.19, w * 0.72, h * 0.04);
+        rootPath.quadraticBezierTo(w * 0.86, h * 0.12, w * 0.84, splitY + 5);
+        rootPath.close();
+      } else if (toothKind == 'premolar') {
+        rootPath.moveTo(w * 0.24, splitY + 5);
+        rootPath.quadraticBezierTo(w * 0.30, h * 0.08, w * 0.50, h * 0.04);
+        rootPath.quadraticBezierTo(w * 0.70, h * 0.08, w * 0.76, splitY + 5);
+        rootPath.close();
+      } else {
+        rootPath.moveTo(w * 0.30, splitY + 5);
+        rootPath.quadraticBezierTo(w * 0.42, h * 0.10, w * 0.50, h * 0.03);
+        rootPath.quadraticBezierTo(w * 0.58, h * 0.10, w * 0.70, splitY + 5);
+        rootPath.close();
+      }
+
+      crownPath.moveTo(w * 0.10, splitY);
+      crownPath.quadraticBezierTo(w * 0.50, splitY - 8, w * 0.90, splitY);
+      crownPath.quadraticBezierTo(w * 0.98, h * 0.74, w * 0.84, h * 0.92);
+      if (toothKind == 'molar') {
+        crownPath.quadraticBezierTo(w * 0.68, h * 0.99, w * 0.50, h * 0.93);
+        crownPath.quadraticBezierTo(w * 0.32, h * 0.99, w * 0.16, h * 0.92);
+      } else {
+        crownPath.quadraticBezierTo(w * 0.50, h * 1.00, w * 0.16, h * 0.92);
+      }
+      crownPath.quadraticBezierTo(w * 0.02, h * 0.74, w * 0.10, splitY);
+      crownPath.close();
+
+      gumPath.moveTo(0, splitY - 6);
+      gumPath.quadraticBezierTo(w * 0.50, splitY - 14, w, splitY - 6);
+      gumPath.lineTo(w, splitY + 6);
+      gumPath.quadraticBezierTo(w * 0.50, splitY - 2, 0, splitY + 6);
+      gumPath.close();
+    } else {
+      final splitY = h * 0.54;
+      crownPath.moveTo(w * 0.16, h * 0.08);
+      if (toothKind == 'molar') {
+        crownPath.quadraticBezierTo(w * 0.32, h * 0.01, w * 0.50, h * 0.07);
+        crownPath.quadraticBezierTo(w * 0.68, h * 0.01, w * 0.84, h * 0.08);
+      } else {
+        crownPath.quadraticBezierTo(w * 0.50, h * 0.00, w * 0.84, h * 0.08);
+      }
+      crownPath.quadraticBezierTo(w * 0.98, h * 0.26, w * 0.90, splitY);
+      crownPath.quadraticBezierTo(w * 0.50, splitY + 8, w * 0.10, splitY);
+      crownPath.quadraticBezierTo(w * 0.02, h * 0.26, w * 0.16, h * 0.08);
+      crownPath.close();
+
+      if (toothKind == 'molar') {
+        rootPath.moveTo(w * 0.16, splitY - 5);
+        rootPath.quadraticBezierTo(w * 0.14, h * 0.88, w * 0.28, h * 0.96);
+        rootPath.quadraticBezierTo(w * 0.38, h * 0.81, w * 0.45, splitY - 3);
+        rootPath.lineTo(w * 0.55, splitY - 3);
+        rootPath.quadraticBezierTo(w * 0.62, h * 0.81, w * 0.72, h * 0.96);
+        rootPath.quadraticBezierTo(w * 0.86, h * 0.88, w * 0.84, splitY - 5);
+        rootPath.close();
+      } else if (toothKind == 'premolar') {
+        rootPath.moveTo(w * 0.24, splitY - 5);
+        rootPath.quadraticBezierTo(w * 0.30, h * 0.92, w * 0.50, h * 0.96);
+        rootPath.quadraticBezierTo(w * 0.70, h * 0.92, w * 0.76, splitY - 5);
+        rootPath.close();
+      } else {
+        rootPath.moveTo(w * 0.30, splitY - 5);
+        rootPath.quadraticBezierTo(w * 0.42, h * 0.90, w * 0.50, h * 0.97);
+        rootPath.quadraticBezierTo(w * 0.58, h * 0.90, w * 0.70, splitY - 5);
+        rootPath.close();
+      }
+
+      gumPath.moveTo(0, splitY - 6);
+      gumPath.quadraticBezierTo(w * 0.50, splitY + 2, w, splitY - 6);
+      gumPath.lineTo(w, splitY + 6);
+      gumPath.quadraticBezierTo(w * 0.50, splitY + 14, 0, splitY + 6);
+      gumPath.close();
+    }
+
     final bounds = Rect.fromLTWH(0, 0, w, h);
 
-    final Path crown = Path();
-    if (kind == 'molar') {
-      crown.addRRect(
-        RRect.fromRectAndCorners(
-          Rect.fromLTWH(w * 0.04, h * 0.06, w * 0.92, h * 0.88),
-          topLeft: Radius.circular(w * 0.34),
-          topRight: Radius.circular(w * 0.34),
-          bottomLeft: Radius.circular(w * 0.30),
-          bottomRight: Radius.circular(w * 0.30),
-        ),
-      );
-    } else if (kind == 'premolar') {
-      crown.addRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(w * 0.06, h * 0.08, w * 0.88, h * 0.84),
-          Radius.circular(w * 0.38),
-        ),
-      );
-    } else if (kind == 'canine') {
-      crown.moveTo(w * 0.50, h * 0.04);
-      crown.cubicTo(w * 0.88, h * 0.14, w * 0.96, h * 0.62, w * 0.78, h * 0.90);
-      crown.quadraticBezierTo(w * 0.50, h * 0.98, w * 0.22, h * 0.90);
-      crown.cubicTo(w * 0.04, h * 0.62, w * 0.12, h * 0.14, w * 0.50, h * 0.04);
-      crown.close();
-    } else {
-      crown.addRRect(
-        RRect.fromRectAndCorners(
-          Rect.fromLTWH(w * 0.08, h * 0.05, w * 0.84, h * 0.90),
-          topLeft: Radius.circular(w * 0.22),
-          topRight: Radius.circular(w * 0.22),
-          bottomLeft: Radius.circular(w * 0.36),
-          bottomRight: Radius.circular(w * 0.36),
-        ),
-      );
-    }
+    final rootShader = LinearGradient(
+      begin: Alignment.centerLeft,
+      end: Alignment.centerRight,
+      colors: isHealthy
+          ? const [
+              Color(0xFFA68B64),
+              Color(0xFFECDDC4),
+              Color(0xFFF6EBD8),
+              Color(0xFF9C7E54),
+            ]
+          : [
+              fillColor.withValues(alpha: 0.40),
+              fillColor.withValues(alpha: 0.78),
+              fillColor.withValues(alpha: 0.45),
+            ],
+      stops: isHealthy ? const [0.0, 0.32, 0.65, 1.0] : const [0.0, 0.5, 1.0],
+    ).createShader(bounds);
 
-    canvas.drawPath(
-      crown.shift(Offset(1.8 + lightShiftX * 3, hovered ? 6.5 : 3.8)),
-      Paint()
-        ..color = Colors.black.withValues(alpha: hovered ? 0.58 : 0.40)
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, hovered ? 9 : 5.5),
-    );
-
-    if (condition == 'extracted') {
-      canvas.drawPath(
-        crown,
-        Paint()..color = const Color(0xFF1E293B).withValues(alpha: 0.68),
-      );
-      canvas.drawPath(
-        crown,
-        Paint()
-          ..color = const Color(0xFFEF4444)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.0,
-      );
-      final xPaint = Paint()
-        ..color = const Color(0xFFEF4444)
-        ..strokeWidth = 2.8
-        ..strokeCap = StrokeCap.round;
-      canvas.drawLine(
-          Offset(w * 0.22, h * 0.22), Offset(w * 0.78, h * 0.78), xPaint);
-      canvas.drawLine(
-          Offset(w * 0.78, h * 0.22), Offset(w * 0.22, h * 0.78), xPaint);
-      return;
-    }
-
-    final centerAlign = Alignment(
-      (-0.26 + lightShiftX).clamp(-0.7, 0.7),
-      (-0.28 + lightShiftY).clamp(-0.7, 0.7),
-    );
-
-    final shader = RadialGradient(
-      center: centerAlign,
+    final crownShader = RadialGradient(
+      center: Alignment(-0.28, isUpper ? 0.18 : -0.25),
       radius: 0.95,
       colors: isHealthy
           ? const [
               Color(0xFFFFFFFF),
-              Color(0xFFF6F2E9),
-              Color(0xFFDDD5C7),
-              Color(0xFFB5AA9A),
+              Color(0xFFF7F4EC),
+              Color(0xFFDAD2C5),
+              Color(0xFFB1A798),
             ]
           : [
-              Color.lerp(fillColor, Colors.white, 0.42)!,
+              Color.lerp(fillColor, Colors.white, 0.35)!,
               fillColor,
-              Color.lerp(fillColor, Colors.black, 0.28)!,
+              Color.lerp(fillColor, Colors.black, 0.25)!,
             ],
       stops: isHealthy ? const [0.0, 0.42, 0.78, 1.0] : const [0.0, 0.55, 1.0],
     ).createShader(bounds);
 
-    canvas.drawPath(crown, Paint()..shader = shader);
-
-    if (kind == 'molar' || kind == 'premolar') {
-      final groovePaint = Paint()
-        ..color = (isHealthy ? const Color(0xFF8C7D6B) : Colors.black)
-            .withValues(alpha: 0.24)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.4
-        ..strokeCap = StrokeCap.round;
-      canvas.drawLine(
-          Offset(w * 0.28, h * 0.50), Offset(w * 0.72, h * 0.50), groovePaint);
-      if (kind == 'molar') {
-        canvas.drawLine(Offset(w * 0.50, h * 0.28), Offset(w * 0.50, h * 0.72),
-            groovePaint);
-      }
-    }
-
-    canvas.drawOval(
-      Rect.fromLTWH(w * 0.20, h * 0.16, w * 0.28, h * 0.18),
+    canvas.drawPath(
+      rootPath.shift(const Offset(1.5, 3.5)),
       Paint()
-        ..color = Colors.white.withValues(alpha: isHealthy ? 0.72 : 0.34)
+        ..color = Colors.black.withValues(alpha: 0.26)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+    );
+    canvas.drawPath(rootPath, Paint()..shader = rootShader);
+
+    canvas.drawPath(
+      gumPath,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFFC86D82), Color(0xFFE79BAD), Color(0xFFB5566C)],
+        ).createShader(bounds),
+    );
+
+    canvas.drawPath(
+      crownPath.shift(Offset(1.5, hovered ? 6.0 : 3.5)),
+      Paint()
+        ..color = Colors.black.withValues(alpha: hovered ? 0.38 : 0.25)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, hovered ? 8 : 5),
+    );
+    canvas.drawPath(crownPath, Paint()..shader = crownShader);
+
+    final glossY = isUpper ? h * 0.58 : h * 0.17;
+    final glossRect = Rect.fromLTWH(w * 0.22, glossY, w * 0.20, h * 0.20);
+    canvas.drawOval(
+      glossRect,
+      Paint()
+        ..color = Colors.white.withValues(alpha: isHealthy ? 0.78 : 0.32)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5),
     );
 
     canvas.drawPath(
-      crown,
+      crownPath,
       Paint()
-        ..color = hovered
-            ? const Color(0xFF34D399)
-            : (isHealthy
-                ? const Color(0xFF8C8175).withValues(alpha: 0.75)
-                : Colors.white.withValues(alpha: 0.55))
+        ..color = hovered ? const Color(0xFF14775C) : const Color(0xFF7D7469)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = hovered ? 2.6 : 1.15,
+        ..strokeWidth = hovered ? 2.2 : 1.1,
     );
 
-    if (condition == 'braces') {
+    if (condition == 'extracted') {
+      final xPaint = Paint()
+        ..color = const Color(0xFFDC2626)
+        ..strokeWidth = 2.8
+        ..strokeCap = StrokeCap.round;
       canvas.drawLine(
-        Offset(0, h * 0.50),
-        Offset(w, h * 0.50),
+          Offset(w * 0.20, h * 0.22), Offset(w * 0.80, h * 0.78), xPaint);
+      canvas.drawLine(
+          Offset(w * 0.80, h * 0.22), Offset(w * 0.20, h * 0.78), xPaint);
+    } else if (condition == 'braces') {
+      final wireY = isUpper ? h * 0.74 : h * 0.26;
+      canvas.drawLine(
+        Offset(0, wireY),
+        Offset(w, wireY),
         Paint()
           ..color = const Color(0xFF0E7490)
           ..strokeWidth = 2.4,
       );
-      final bracket = RRect.fromRectAndRadius(
-        Rect.fromCenter(center: Offset(w * 0.5, h * 0.5), width: 13, height: 11),
-        const Radius.circular(3),
-      );
-      canvas.drawRRect(bracket, Paint()..color = const Color(0xFFF8FAFC));
       canvas.drawRRect(
-        bracket,
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(center: Offset(w * 0.5, wireY), width: 13, height: 11),
+          const Radius.circular(3),
+        ),
+        Paint()..color = const Color(0xFFF8FAFC),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(center: Offset(w * 0.5, wireY), width: 13, height: 11),
+          const Radius.circular(3),
+        ),
         Paint()
           ..color = const Color(0xFF0E7490)
           ..style = PaintingStyle.stroke
@@ -7124,13 +7480,12 @@ class _Renma3DArchToothPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _Renma3DArchToothPainter old) {
+  bool shouldRepaint(covariant _RenmaAnatomicalToothPainter old) {
     return old.condition != condition ||
         old.fillColor != fillColor ||
         old.isHealthy != isHealthy ||
-        old.kind != kind ||
-        old.hovered != hovered ||
-        old.lightShiftX != lightShiftX ||
-        old.lightShiftY != lightShiftY;
+        old.isUpper != isUpper ||
+        old.toothKind != toothKind ||
+        old.hovered != hovered;
   }
 }

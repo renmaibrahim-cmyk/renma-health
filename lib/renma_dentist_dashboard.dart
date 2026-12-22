@@ -1,6 +1,6 @@
 ﻿// RENMA HEALTH — Dentist Features integrated into Blue General Board
 // 1. RenmaDentistDashboard delegates directly to DoctorHomeScreen (blue menu only)
-// 2. RenmaDentalChartPanel (3D 32-Tooth Interactive Chart)
+// 2. RenmaDentalChartPanel (3D 32-Tooth Interactive Chart + Multi-Doctor History)
 // 3. RenmaDentalInstallmentsPanel (Patient Installments & Accounts)
 // ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
 import 'dart:convert';
@@ -33,7 +33,7 @@ class RenmaDentistDashboard extends StatelessWidget {
 }
 
 // ============================================================================
-// 1. 3D 32-TOOTH DENTAL CHART PANEL (Blue General Board Theme)
+// 1. 3D 32-TOOTH DENTAL CHART PANEL (Shared Multi-Doctor History)
 // ============================================================================
 class RenmaDentalChartPanel extends StatefulWidget {
   const RenmaDentalChartPanel({
@@ -55,12 +55,12 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
   final TextEditingController _phoneCtrl = TextEditingController();
   final TextEditingController _nameCtrl = TextEditingController();
   bool _loading = false;
+  bool _hasSearched = false;
+  String _loadedPhone = '';
+  String _currentDoctorName = '';
+  int? _filterTooth;
   Map<int, Map<String, dynamic>> _toothMap = {};
-
-  static const List<int> _upperRight = [18, 17, 16, 15, 14, 13, 12, 11];
-  static const List<int> _upperLeft = [21, 22, 23, 24, 25, 26, 27, 28];
-  static const List<int> _lowerRight = [48, 47, 46, 45, 44, 43, 42, 41];
-  static const List<int> _lowerLeft = [31, 32, 33, 34, 35, 36, 37, 38];
+  List<Map<String, dynamic>> _history = [];
 
   static const Map<String, Color> _conditionColors = {
     'healthy': Color(0xFFFFFFFF),
@@ -72,6 +72,27 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
     'extracted': Color(0xFF374151),
     'braces': Color(0xFF06B6D4),
   };
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCurrentDoctorName();
+  }
+
+  Future<void> _loadCurrentDoctorName() async {
+    if (widget.doctorId.isEmpty) return;
+    try {
+      final row = await Supabase.instance.client
+          .from('doctors')
+          .select('name')
+          .eq('id', widget.doctorId)
+          .maybeSingle();
+      final name = (row?['name'] ?? '').toString().trim();
+      if (name.isNotEmpty && mounted) {
+        setState(() => _currentDoctorName = name);
+      }
+    } catch (_) {}
+  }
 
   String _tr(String ku, String ar, String en) {
     switch (RenmaLanguageScope.read(context).language) {
@@ -89,20 +110,48 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
       case 'decay':
         return _tr('کلۆر', 'تسوس', 'Decay');
       case 'filling':
-        return _tr('حەشوە', 'حشوة', 'Filling');
+        return _tr('پڕکردنەوە', 'حشوة', 'Filling');
       case 'root_canal':
-        return _tr('دەماربڕین', 'عصب', 'Root Canal');
+        return _tr('چارەسەری ڕەگی ددان', 'عصب', 'Root Canal');
       case 'crown':
-        return _tr('تاج (کەپ)', 'تلبيس (تاج)', 'Crown');
+        return _tr('کیف کردن', 'تلبيس (تاج)', 'Crown');
       case 'implant':
-        return _tr('زەرع (ئیمپلانت)', 'زراعة', 'Implant');
+        return _tr('چاندنەوە', 'زراعة', 'Implant');
       case 'extracted':
         return _tr('کێشراوە', 'مخلوع', 'Extracted');
       case 'braces':
         return _tr('تەل (ڕاستکردنەوە)', 'تقويم', 'Braces');
       default:
-        return _tr('سالم', 'سليم', 'Healthy');
+        return _tr('تەندروست', 'سليم', 'Healthy');
     }
+  }
+
+  String _normalizePhone(String raw) {
+    var text = raw.trim();
+    const digitSets = ['٠١٢٣٤٥٦٧٨٩', '۰۱۲۳۴۵۶۷۸۹'];
+    for (final digits in digitSets) {
+      for (var i = 0; i < 10; i++) {
+        text = text.replaceAll(digits[i], '$i');
+      }
+    }
+    text = text.replaceAll(RegExp(r'[^0-9+]'), '');
+    if (text.startsWith('+964')) {
+      text = '0${text.substring(4)}';
+    } else if (text.startsWith('00964')) {
+      text = '0${text.substring(5)}';
+    }
+    return text;
+  }
+
+  String _formatDateTime(dynamic raw) {
+    final dt = DateTime.tryParse((raw ?? '').toString())?.toLocal();
+    if (dt == null) return '';
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '$y-$m-$d  $hh:$mm';
   }
 
   @override
@@ -119,27 +168,141 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
     );
   }
 
-  Future<void> _loadChart() async {
-    final phone = _phoneCtrl.text.trim();
-    if (phone.isEmpty || widget.doctorId.isEmpty) return;
-    setState(() => _loading = true);
+  Future<void> _loadChart({bool silent = false}) async {
+    final phone = _normalizePhone(_phoneCtrl.text);
+    if (phone.isEmpty) {
+      if (!silent) {
+        _snack(
+          _tr('سەرەتا ژمارە مۆبایلی نەخۆش بنووسە', 'أدخل رقم هاتف المريض أولاً',
+              'Enter patient phone first'),
+          color: Colors.orange,
+        );
+      }
+      return;
+    }
+    if (_phoneCtrl.text.trim() != phone) {
+      _phoneCtrl.text = phone;
+    }
+    setState(() {
+      _loading = true;
+      _hasSearched = true;
+      _filterTooth = null;
+    });
+
     try {
-      final rows = await Supabase.instance.client
+      final client = Supabase.instance.client;
+
+      final chartRows = await client
           .from('renma_dental_chart_records')
           .select()
-          .eq('doctor_id', widget.doctorId)
-          .eq('patient_phone', phone);
-      final map = <int, Map<String, dynamic>>{};
-      for (final raw in rows) {
-        final item = Map<String, dynamic>.from(raw);
-        final numVal = item['tooth_number'];
-        if (numVal is int) map[numVal] = item;
+          .eq('patient_phone', phone)
+          .order('updated_at', ascending: true);
+
+      final chartList = List<Map<String, dynamic>>.from(chartRows);
+
+      List<Map<String, dynamic>> historyList = [];
+      try {
+        final histRows = await client
+            .from('renma_dental_treatment_history')
+            .select()
+            .eq('patient_phone', phone)
+            .order('created_at', ascending: false);
+        historyList = List<Map<String, dynamic>>.from(histRows);
+      } catch (_) {
+        historyList = chartList.reversed
+            .map((item) => <String, dynamic>{
+                  ...item,
+                  'created_at': item['updated_at'],
+                })
+            .toList();
       }
+
+      final missingDoctorIds = <String>{};
+      for (final row in [...chartList, ...historyList]) {
+        final dName = (row['doctor_name'] ?? '').toString().trim();
+        final dId = (row['doctor_id'] ?? '').toString().trim();
+        if (dName.isEmpty && dId.isNotEmpty) {
+          missingDoctorIds.add(dId);
+        }
+      }
+      final docNameMap = <String, String>{};
+      for (final docId in missingDoctorIds) {
+        try {
+          final dRow = await client
+              .from('doctors')
+              .select('name')
+              .eq('id', docId)
+              .maybeSingle();
+          final name = (dRow?['name'] ?? '').toString().trim();
+          if (name.isNotEmpty) docNameMap[docId] = name;
+        } catch (_) {}
+      }
+
+      final map = <int, Map<String, dynamic>>{};
+      String foundPatientName = '';
+
+      for (final item in chartList) {
+        final dId = (item['doctor_id'] ?? '').toString();
+        if ((item['doctor_name'] ?? '').toString().trim().isEmpty &&
+            docNameMap.containsKey(dId)) {
+          item['doctor_name'] = docNameMap[dId];
+        }
+        final numVal = int.tryParse('${item['tooth_number']}');
+        if (numVal != null) map[numVal] = item;
+
+        final pName = (item['patient_name'] ?? '').toString().trim();
+        if (pName.isNotEmpty && pName != phone) {
+          foundPatientName = pName;
+        }
+      }
+
+      for (final item in historyList) {
+        final dId = (item['doctor_id'] ?? '').toString();
+        if ((item['doctor_name'] ?? '').toString().trim().isEmpty &&
+            docNameMap.containsKey(dId)) {
+          item['doctor_name'] = docNameMap[dId];
+        }
+        if (foundPatientName.isEmpty) {
+          final pName = (item['patient_name'] ?? '').toString().trim();
+          if (pName.isNotEmpty && pName != phone) {
+            foundPatientName = pName;
+          }
+        }
+      }
+
       if (!mounted) return;
+      if (_nameCtrl.text.trim().isEmpty && foundPatientName.isNotEmpty) {
+        _nameCtrl.text = foundPatientName;
+      }
+
       setState(() {
         _toothMap = map;
+        _history = historyList;
+        _loadedPhone = phone;
         _loading = false;
       });
+
+      if (!silent) {
+        if (map.isEmpty && historyList.isEmpty) {
+          _snack(
+            _tr(
+              'هیچ تۆمارێکی پێشوو بۆ $phone نەدۆزرایەوە (نەخۆشی نوێ)',
+              'لا يوجد سجل سابق للرقم $phone (مريض جديد)',
+              'No previous dental records for $phone',
+            ),
+            color: Colors.blueGrey,
+          );
+        } else {
+          _snack(
+            _tr(
+              '${map.length} ددان و ${historyList.length} تۆماری مێژوویی هەموو دکتۆرەکان دۆزرایەوە ✓',
+              'تم تحميل ${map.length} سن و ${historyList.length} سجل لجميع الأطباء ✓',
+              'Loaded ${map.length} teeth & ${historyList.length} records ✓',
+            ),
+            color: _navy,
+          );
+        }
+      }
     } catch (e) {
       if (mounted) setState(() => _loading = false);
       _snack('$e', color: Colors.redAccent);
@@ -147,7 +310,7 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
   }
 
   Future<void> _editToothDialog(int toothNumber) async {
-    final phone = _phoneCtrl.text.trim();
+    final phone = _normalizePhone(_phoneCtrl.text);
     if (phone.isEmpty) {
       _snack(
         _tr('سەرەتا ژمارە مۆبایلی نەخۆش بنووسە', 'أدخل رقم الهاتف أولاً',
@@ -156,7 +319,14 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
       );
       return;
     }
+    if (_phoneCtrl.text.trim() != phone) {
+      _phoneCtrl.text = phone;
+    }
+
     final existing = _toothMap[toothNumber];
+    final toothHistory = _history
+        .where((h) => int.tryParse('${h['tooth_number']}') == toothNumber)
+        .toList();
     String selectedCondition = (existing?['condition'] ?? 'healthy').toString();
     final notesCtrl =
         TextEditingController(text: (existing?['notes'] ?? '').toString());
@@ -174,42 +344,109 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
               '${_tr('ددانی ژمارە', 'السن رقم', 'Tooth #')} $toothNumber',
               style: const TextStyle(fontWeight: FontWeight.w900, color: _navy),
             ),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: _conditionColors.keys.map((key) {
-                      final active = selectedCondition == key;
-                      final c = _conditionColors[key]!;
-                      return ChoiceChip(
-                        selected: active,
-                        selectedColor: _navyLight.withValues(alpha: 0.2),
-                        avatar: CircleAvatar(
-                          backgroundColor:
-                              c == Colors.white ? Colors.grey.shade200 : c,
-                          radius: 8,
-                        ),
-                        label: Text(_conditionLabel(key)),
-                        onSelected: (_) =>
-                            setDialogState(() => selectedCondition = key),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: notesCtrl,
-                    maxLines: 3,
-                    decoration: InputDecoration(
-                      labelText:
-                          _tr('تێبینی چارەسەر', 'ملاحظات', 'Treatment notes'),
-                      border: const OutlineInputBorder(),
+            content: SizedBox(
+              width: 460,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: _conditionColors.keys.map((key) {
+                        final active = selectedCondition == key;
+                        final c = _conditionColors[key]!;
+                        return ChoiceChip(
+                          selected: active,
+                          selectedColor: _navyLight.withValues(alpha: 0.2),
+                          avatar: CircleAvatar(
+                            backgroundColor:
+                                c == Colors.white ? Colors.grey.shade200 : c,
+                            radius: 8,
+                          ),
+                          label: Text(_conditionLabel(key)),
+                          onSelected: (_) =>
+                              setDialogState(() => selectedCondition = key),
+                        );
+                      }).toList(),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: notesCtrl,
+                      maxLines: 3,
+                      decoration: InputDecoration(
+                        labelText: _tr('تێبینی چارەسەری نوێ',
+                            'ملاحظات العلاج الجديد', 'Treatment notes'),
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                    if (toothHistory.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      const Divider(height: 1),
+                      const SizedBox(height: 10),
+                      Text(
+                        _tr(
+                          'کارەکانی پێشووی ئەم ددانە (${toothHistory.length}):',
+                          'الأعمال السابقة لهذا السن (${toothHistory.length}):',
+                          'Previous work on this tooth (${toothHistory.length}):',
+                        ),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 13,
+                          color: _navy,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      ...toothHistory.take(5).map((h) {
+                        final hCond = (h['condition'] ?? 'healthy').toString();
+                        final hDoc = (h['doctor_name'] ?? '').toString().trim();
+                        final hNote = (h['notes'] ?? '').toString().trim();
+                        final hDate =
+                            _formatDateTime(h['created_at'] ?? h['updated_at']);
+                        return Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(bottom: 6),
+                          padding: const EdgeInsets.all(9),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF6F9FC),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: _border),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${_conditionLabel(hCond)}  •  ${hDoc.isEmpty ? _tr('دکتۆر', 'طبيب', 'Doctor') : hDoc}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 12.5,
+                                  color: _navy,
+                                ),
+                              ),
+                              if (hDate.isNotEmpty)
+                                Text(
+                                  hDate,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.black54,
+                                  ),
+                                ),
+                              if (hNote.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 3),
+                                  child: Text(
+                                    hNote,
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        );
+                      }),
+                    ],
+                  ],
+                ),
               ),
             ),
             actions: [
@@ -224,29 +461,70 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
                     : () async {
                         setDialogState(() => saving = true);
                         try {
+                          final nowIso = DateTime.now().toUtc().toIso8601String();
                           final patientName = _nameCtrl.text.trim().isEmpty
                               ? phone
                               : _nameCtrl.text.trim();
-                          await Supabase.instance.client
-                              .from('renma_dental_chart_records')
-                              .upsert(
-                            {
+                          final doctorName = _currentDoctorName.isNotEmpty
+                              ? _currentDoctorName
+                              : _tr('دکتۆری ددان', 'طبيب أسنان', 'Dentist');
+                          final noteText = notesCtrl.text.trim();
+
+                          try {
+                            await Supabase.instance.client
+                                .from('renma_dental_chart_records')
+                                .upsert(
+                              {
+                                'doctor_id': widget.doctorId,
+                                'doctor_name': doctorName,
+                                'patient_name': patientName,
+                                'patient_phone': phone,
+                                'tooth_number': toothNumber,
+                                'condition': selectedCondition,
+                                'notes': noteText,
+                                'updated_at': nowIso,
+                              },
+                              onConflict: 'doctor_id,patient_phone,tooth_number',
+                            );
+                          } catch (_) {
+                            await Supabase.instance.client
+                                .from('renma_dental_chart_records')
+                                .upsert(
+                              {
+                                'doctor_id': widget.doctorId,
+                                'patient_name': patientName,
+                                'patient_phone': phone,
+                                'tooth_number': toothNumber,
+                                'condition': selectedCondition,
+                                'notes': noteText,
+                                'updated_at': nowIso,
+                              },
+                              onConflict: 'doctor_id,patient_phone,tooth_number',
+                            );
+                          }
+
+                          try {
+                            await Supabase.instance.client
+                                .from('renma_dental_treatment_history')
+                                .insert({
                               'doctor_id': widget.doctorId,
-                              'patient_name': patientName,
+                              'doctor_name': doctorName,
                               'patient_phone': phone,
+                              'patient_name': patientName,
                               'tooth_number': toothNumber,
                               'condition': selectedCondition,
-                              'notes': notesCtrl.text.trim(),
-                              'updated_at':
-                                  DateTime.now().toUtc().toIso8601String(),
-                            },
-                            onConflict: 'doctor_id,patient_phone,tooth_number',
-                          );
+                              'notes': noteText,
+                              'created_at': nowIso,
+                            });
+                          } catch (_) {}
+
                           if (dialogCtx.mounted) Navigator.pop(dialogCtx);
-                          await _loadChart();
-                          _snack(_tr('ددانی $toothNumber خەزن کرا ✓',
-                              'تم حفظ السن $toothNumber ✓',
-                              'Tooth $toothNumber saved ✓'));
+                          await _loadChart(silent: true);
+                          _snack(_tr(
+                            'ددانی $toothNumber خەزن کرا و لە مێژوو تۆمار کرا ✓',
+                            'تم حفظ السن $toothNumber في السجل ✓',
+                            'Tooth $toothNumber saved to history ✓',
+                          ));
                         } catch (e) {
                           setDialogState(() => saving = false);
                           _snack('$e', color: Colors.redAccent);
@@ -262,86 +540,272 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
     notesCtrl.dispose();
   }
 
-  Widget _buildToothTile(int number) {
-    final rec = _toothMap[number];
-    final cond = (rec?['condition'] ?? 'healthy').toString();
-    final hasNote = (rec?['notes'] ?? '').toString().trim().isNotEmpty;
-    final isUpper = number < 30;
-    final lastDigit = number % 10;
-    final toothKind = lastDigit >= 6
-        ? 'molar'
-        : (lastDigit >= 4 ? 'premolar' : 'incisor');
-    final fillColor = _conditionColors[cond] ?? Colors.white;
-    final isHealthy = cond == 'healthy' || fillColor == Colors.white;
+  Widget _buildAllDoctorsHistorySection() {
+    if (!_hasSearched && _history.isEmpty) return const SizedBox.shrink();
 
-    return _RenmaInteractiveToothTile(
-      number: number,
-      condition: cond,
-      fillColor: fillColor,
-      isHealthy: isHealthy,
-      isUpper: isUpper,
-      toothKind: toothKind,
-      hasNote: hasNote,
-      tooltip: '$number • ${_conditionLabel(cond)}',
-      onTap: () => _editToothDialog(number),
-    );
-  }
+    final teethWithHistory = <int>{};
+    for (final h in _history) {
+      final t = int.tryParse('${h['tooth_number']}');
+      if (t != null) teethWithHistory.add(t);
+    }
+    final sortedTeeth = teethWithHistory.toList()..sort();
 
-  Widget _buildJawArch({
-    required bool isUpper,
-    required String title,
-    required List<int> rightTeeth,
-    required List<int> leftTeeth,
-  }) {
-    final allTeeth = [...rightTeeth, ...leftTeeth];
-    return Column(
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-          decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.25),
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: Colors.white24),
-          ),
-          child: Text(
-            title,
-            style: const TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w900,
-              color: Colors.white,
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: SizedBox(
-            height: 118,
-            child: Row(
-              crossAxisAlignment:
-                  isUpper ? CrossAxisAlignment.start : CrossAxisAlignment.end,
-              children: [
-                for (var i = 0; i < allTeeth.length; i++) ...[
-                  if (i == rightTeeth.length) const SizedBox(width: 16),
-                  Builder(
-                    builder: (_) {
-                      final dist = (i - (allTeeth.length / 2 - 0.5)).abs();
-                      final offset = dist * dist * 0.42;
-                      return Transform.translate(
-                        offset: Offset(0, isUpper ? offset : -offset),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 2.5),
-                          child: _buildToothTile(allTeeth[i]),
+    final visibleHistory = _filterTooth == null
+        ? _history
+        : _history
+            .where((h) => int.tryParse('${h['tooth_number']}') == _filterTooth)
+            .toList();
+
+    return Container(
+      margin: const EdgeInsets.only(top: 18),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFE),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: _navy.withValues(alpha: 0.35), width: 1.4),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: _navy,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.history_rounded,
+                    color: Colors.white, size: 20),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${_tr('مێژووی تەواوی کارەکانی هەموو دکتۆرەکان', 'سجل جميع أعمال الأطباء', 'Complete Treatment History (All Doctors)')} (${_history.length})',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                        color: _navy,
+                      ),
+                    ),
+                    if (_loadedPhone.isNotEmpty)
+                      Text(
+                        '${_tr('نەخۆش', 'المريض', 'Patient')}: ${_nameCtrl.text.trim().isEmpty ? _loadedPhone : _nameCtrl.text.trim()}  •  $_loadedPhone',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.black54,
+                          fontWeight: FontWeight.w600,
                         ),
-                      );
-                    },
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (sortedTeeth.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                ChoiceChip(
+                  visualDensity: VisualDensity.compact,
+                  selected: _filterTooth == null,
+                  selectedColor: _navy,
+                  label: Text(
+                    _tr('هەموو ددانەکان', 'كل الأسنان', 'All teeth'),
+                    style: TextStyle(
+                      color: _filterTooth == null ? Colors.white : _navy,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12,
+                    ),
                   ),
-                ],
+                  onSelected: (_) => setState(() => _filterTooth = null),
+                ),
+                ...sortedTeeth.map((t) {
+                  final active = _filterTooth == t;
+                  return ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    selected: active,
+                    selectedColor: _navyLight,
+                    label: Text(
+                      '${_tr('ددان', 'سن', 'Tooth')} $t',
+                      style: TextStyle(
+                        color: active ? Colors.white : _navy,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12,
+                      ),
+                    ),
+                    onSelected: (_) => setState(() => _filterTooth = t),
+                  );
+                }),
               ],
             ),
-          ),
-        ),
-      ],
+          ],
+          const SizedBox(height: 12),
+          const Divider(height: 1, color: _border),
+          const SizedBox(height: 12),
+          if (visibleHistory.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Center(
+                child: Text(
+                  _tr(
+                    'هیچ کارێکی پێشوو بۆ ئەم ژمارە مۆبایلە تۆمار نەکراوە.',
+                    'لا توجد أعمال سابقة مسجلة لهذا الرقم.',
+                    'No previous treatments recorded for this phone number.',
+                  ),
+                  style: const TextStyle(color: Colors.black54, fontSize: 13),
+                ),
+              ),
+            )
+          else
+            ...visibleHistory.map((item) {
+              final toothNum = int.tryParse('${item['tooth_number']}') ?? 0;
+              final cond = (item['condition'] ?? 'healthy').toString();
+              final badgeColor = _conditionColors[cond] ?? Colors.grey;
+              final isWhiteBadge = badgeColor == Colors.white;
+              final docName = (item['doctor_name'] ?? '').toString().trim();
+              final note = (item['notes'] ?? '').toString().trim();
+              final dateStr =
+                  _formatDateTime(item['created_at'] ?? item['updated_at']);
+
+              return Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: const BorderSide(color: _border),
+                ),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: toothNum > 0 ? () => _editToothDialog(toothNum) : null,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 52,
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          decoration: BoxDecoration(
+                            color: isWhiteBadge
+                                ? Colors.grey.shade200
+                                : badgeColor,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Column(
+                            children: [
+                              Text(
+                                '$toothNum',
+                                style: TextStyle(
+                                  color: isWhiteBadge
+                                      ? Colors.black87
+                                      : Colors.white,
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: 16,
+                                ),
+                              ),
+                              Text(
+                                _tr('ددان', 'سن', 'Tooth'),
+                                style: TextStyle(
+                                  color: isWhiteBadge
+                                      ? Colors.black54
+                                      : Colors.white70,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: (isWhiteBadge
+                                              ? Colors.grey
+                                              : badgeColor)
+                                          .withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      _conditionLabel(cond),
+                                      style: TextStyle(
+                                        color: isWhiteBadge
+                                            ? Colors.black87
+                                            : badgeColor,
+                                        fontWeight: FontWeight.w900,
+                                        fontSize: 12.5,
+                                      ),
+                                    ),
+                                  ),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(Icons.medical_services_rounded,
+                                          size: 14, color: _navy),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        docName.isEmpty
+                                            ? _tr('دکتۆری ددان', 'طبيب أسنان',
+                                                'Dentist')
+                                            : docName,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 13,
+                                          color: _navy,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                              if (note.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  note,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    color: Colors.black87,
+                                    height: 1.4,
+                                  ),
+                                ),
+                              ],
+                              if (dateStr.isNotEmpty) ...[
+                                const SizedBox(height: 5),
+                                Text(
+                                  '🕒 $dateStr',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    color: Colors.black54,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }),
+        ],
+      ),
     );
   }
 
@@ -414,6 +878,7 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
                 child: TextField(
                   controller: _phoneCtrl,
                   keyboardType: TextInputType.phone,
+                  onSubmitted: (_) => _loadChart(),
                   decoration: InputDecoration(
                     labelText: _tr('مۆبایلی نەخۆش', 'هاتف المريض', 'Phone'),
                     border: const OutlineInputBorder(),
@@ -434,8 +899,17 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
               ),
               FilledButton.icon(
                 style: FilledButton.styleFrom(backgroundColor: _navy),
-                onPressed: _loading ? null : _loadChart,
-                icon: const Icon(Icons.search_rounded, size: 18),
+                onPressed: _loading ? null : () => _loadChart(),
+                icon: _loading
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.search_rounded, size: 18),
                 label: Text(_tr('پشکنین', 'بحث', 'Load')),
               ),
             ],
@@ -462,83 +936,20 @@ class _RenmaDentalChartPanelState extends State<RenmaDentalChartPanel> {
             }).toList(),
           ),
           const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
-            decoration: BoxDecoration(
-              gradient: const RadialGradient(
-                center: Alignment(0, 0),
-                radius: 1.15,
-                colors: [
-                  Color(0xFF4A1826),
-                  Color(0xFF7B2B3F),
-                  Color(0xFFD68C9E),
-                  Color(0xFFF7DDE4),
-                ],
-                stops: [0.0, 0.32, 0.72, 1.0],
-              ),
-              borderRadius: BorderRadius.circular(28),
-              border: Border.all(color: const Color(0xFFC97B8E), width: 2.2),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF3E121E).withValues(alpha: 0.28),
-                  blurRadius: 24,
-                  spreadRadius: 2,
-                  offset: const Offset(0, 12),
-                ),
-              ],
-            ),
-            child: Column(
-              children: [
-                Transform(
-                  alignment: Alignment.center,
-                  transform: Matrix4.identity()
-                    ..setEntry(3, 2, 0.0012)
-                    ..rotateX(0.10),
-                  child: _buildJawArch(
-                    isUpper: true,
-                    title: _tr('شەویلگەی سەرەوە (3D)', 'الفك العلوي (3D)',
-                        'Upper Jaw (3D)'),
-                    rightTeeth: _upperRight,
-                    leftTeeth: _upperLeft,
-                  ),
-                ),
-                const SizedBox(height: 18),
-                Container(
-                  height: 8,
-                  margin: const EdgeInsets.symmetric(horizontal: 36),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(999),
-                    gradient: LinearGradient(
-                      colors: [
-                        Colors.white.withValues(alpha: 0.08),
-                        Colors.white.withValues(alpha: 0.45),
-                        Colors.white.withValues(alpha: 0.08),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 18),
-                Transform(
-                  alignment: Alignment.center,
-                  transform: Matrix4.identity()
-                    ..setEntry(3, 2, 0.0012)
-                    ..rotateX(-0.10),
-                  child: _buildJawArch(
-                    isUpper: false,
-                    title: _tr('شەویلگەی خوارەوە (3D)', 'الفك السفلي (3D)',
-                        'Lower Jaw (3D)'),
-                    rightTeeth: _lowerRight,
-                    leftTeeth: _lowerLeft,
-                  ),
-                ),
-              ],
-            ),
+          RenmaInteractive3DArchChart(
+            toothMap: _toothMap,
+            conditionColors: _conditionColors,
+            conditionLabel: _conditionLabel,
+            tr: _tr,
+            onToothTap: (fdiNumber) => _editToothDialog(fdiNumber),
           ),
+          _buildAllDoctorsHistorySection(),
         ],
       ),
     );
   }
 }
+
 
 // ============================================================================
 // 2. DENTAL TICKETS, 1-15 TREATMENT VISITS & ARCHIVE PANEL (Year -> 12 Months -> Days)
@@ -632,10 +1043,10 @@ class _RenmaDentalInstallmentsPanelState
 
   List<String> _workTypeOptions() => [
         _tr('پشکنین و ڕاوێژ', 'فحص واستشارة', 'Checkup & Consult'),
-        _tr('حەشوە (پڕکردنەوە)', 'حشوة', 'Filling'),
-        _tr('دەماربڕین', 'علاج عصب', 'Root Canal'),
-        _tr('تاج و کەپ (زیرکۆن)', 'تلبيس وتاج', 'Crown / Veneer'),
-        _tr('زەرع (ئیمپلانت)', 'زراعة أسنان', 'Dental Implant'),
+        _tr('پڕکردنەوە', 'حشوة', 'Filling'),
+        _tr('چارەسەری ڕەگی ددان', 'علاج عصب', 'Root Canal'),
+        _tr('کیف کردن (زیرکۆن)', 'تلبيس وتاج', 'Crown / Veneer'),
+        _tr('چاندنەوە (ئیمپلانت)', 'زراعة أسنان', 'Dental Implant'),
         _tr('تەل (ڕاستکردنەوە)', 'تقويم أسنان', 'Braces / Ortho'),
         _tr('کێشانی ددان', 'خلع سن', 'Extraction'),
         _tr('پاککردنەوە و سپیکردنەوە', 'تنظيف وتبييض', 'Scaling & Whitening'),
@@ -1144,7 +1555,6 @@ class _RenmaDentalInstallmentsPanelState
                   lbl != 'Payments Updated';
             }).toList();
 
-            // Sync each payment row into its corresponding visit row with running remaining balance
             final maxLen = math.max(existingVisits.length, newPayments.length);
             final updatedVisits = <Map<String, dynamic>>[];
             double runningPaid = 0;
@@ -1284,7 +1694,6 @@ class _RenmaDentalInstallmentsPanelState
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // Top field: Total Amount + Currency
                       Row(
                         children: [
                           Expanded(
@@ -1479,6 +1888,7 @@ class _RenmaDentalInstallmentsPanelState
     );
   }
 
+
   Future<void> _showAddTicketDialog() async {
     final nowInit = DateTime.now();
     final nameCtrl = TextEditingController();
@@ -1653,7 +2063,6 @@ class _RenmaDentalInstallmentsPanelState
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // 1. Name, Code, Phone
                       Text(
                         _tr('١. زانیاری نەخۆش و کۆدی بلیت',
                             '١. معلومات المريض ورمز التذكرة',
@@ -1706,7 +2115,6 @@ class _RenmaDentalInstallmentsPanelState
                         ],
                       ),
                       const SizedBox(height: 14),
-                      // 2. Visit Stage (1..15), Work Type, Tooth Number
                       Text(
                         _tr('٢. قۆناغی چارەسەر، جۆری کار و ژمارەی ددان',
                             '٢. مرحلة العلاج ونوع العمل والسن',
@@ -1829,7 +2237,6 @@ class _RenmaDentalInstallmentsPanelState
                         ),
                       ),
                       const SizedBox(height: 14),
-                      // 3. Payment & Next Visit Date
                       Text(
                         _tr('٣. پارەدان و ڕۆژی سەردانی داهاتوو',
                             '٣. الدفع وتاريخ الزيارة القادمة',
@@ -2399,6 +2806,7 @@ class _RenmaDentalInstallmentsPanelState
     );
   }
 
+
   String _formatMoney(num value) {
     final intVal = value.round();
     final neg = intVal < 0;
@@ -2520,7 +2928,6 @@ class _RenmaDentalInstallmentsPanelState
     final nextVisit = (row['next_visit_date'] ?? '').toString();
     final teethSummary = _teethSummaryOf(row);
 
-    // Merge saved payments_list with visits so every stage shows its exact payment & running balance
     final rawVisits = _visitsOf(row).where((v) {
       final lbl = (v['visit_label'] ?? '').toString().trim();
       return lbl != 'نوێکردنەوەی پارەدان' &&
@@ -2565,7 +2972,6 @@ class _RenmaDentalInstallmentsPanelState
       mergedVisits.addAll(rawVisits.map((e) => Map<String, dynamic>.from(e)));
     }
 
-    // Sort from highest received amount to lowest (and newest date first on ties)
     final sortedVisits = [...mergedVisits];
     sortedVisits.sort((a, b) {
       final aAmt = (a['amount'] as num?)?.toDouble() ??
@@ -2581,7 +2987,6 @@ class _RenmaDentalInstallmentsPanelState
       return bDate.compareTo(aDate);
     });
 
-    // Recompute running remaining balance after each row cleanly
     double runningPaidForPrint = 0;
     for (final v in sortedVisits) {
       final amt = (v['amount'] as num?)?.toDouble() ??
@@ -2640,7 +3045,6 @@ class _RenmaDentalInstallmentsPanelState
     final visitRowsBuffer = StringBuffer();
     for (var i = 0; i < sortedVisits.length; i++) {
       final v = sortedVisits[i];
-      // Sequential visit label (سەردانی یەکەم، سەردانی دووەم ... without نوێکردنەوەی پارەدان)
       final vLabel = i < 15 ? _visitLabel(i + 1) : 'سەردانی (${i + 1})';
       final vDate = (v['date'] ?? '').toString();
       final vWork = (v['work_type'] ?? '').toString();
@@ -2691,7 +3095,7 @@ class _RenmaDentalInstallmentsPanelState
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;600;700;800;900&display=swap" rel="stylesheet">
 <style>
-  * { box-sizing: border-box; }
+- { box-sizing: border-box; }
   body {
     font-family: 'Noto Sans Arabic', 'Segoe UI', Tahoma, Arial, sans-serif;
     padding: 18px;
@@ -3807,6 +4211,7 @@ $doctorBannerHtml
   }
 }
 
+
 // ============================================================================
 // 2B. DENTIST FINANCE, MISC EXPENSES & MATERIAL PURCHASE TICKETS PANEL
 // ============================================================================
@@ -3838,7 +4243,7 @@ class _RenmaDentalFinanceExpensesPanelState
   Map<String, dynamic> _doctorProfile = {};
   DateTime _selectedDate = DateTime.now();
   bool _showAllDates = false;
-  int _activeTab = 0; // 0 = Dentist Tickets, 1 = Misc Expenses, 2 = Material Purchases, 3 = Total Income
+  int _activeTab = 0;
 
   String _tr(String ku, String ar, String en) {
     switch (RenmaLanguageScope.read(context).language) {
@@ -4069,7 +4474,7 @@ class _RenmaDentalFinanceExpensesPanelState
 <title>$badgeTitle $code</title>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Arabic:wght@400;600;700;800;900&display=swap" rel="stylesheet">
 <style>
-  * { box-sizing: border-box; }
+- { box-sizing: border-box; }
   body { font-family: 'Noto Sans Arabic', Tahoma, Arial, sans-serif; padding: 20px; color: #0F172A; }
   .box { max-width: 720px; margin: auto; border: 1.5px solid $accent; border-radius: 10px; padding: 20px; }
   .head { display: flex; justify-content: space-between; align-items: center; border-bottom: 1.5px solid #CBD5E1; padding-bottom: 10px; margin-bottom: 14px; }
@@ -4140,7 +4545,7 @@ class _RenmaDentalFinanceExpensesPanelState
   }
 
   Future<void> _showAddExpenseTicketDialog({required String initialCategory}) async {
-    String category = initialCategory; // 'misc' or 'material'
+    String category = initialCategory;
     DateTime ticketDate = _selectedDate;
     final codeCtrl =
         TextEditingController(text: _generateExpenseCode(category, ticketDate));
@@ -4246,7 +4651,6 @@ class _RenmaDentalFinanceExpensesPanelState
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // Category Toggle
                       Wrap(
                         spacing: 8,
                         children: [
@@ -4668,7 +5072,6 @@ class _RenmaDentalFinanceExpensesPanelState
 
   @override
   Widget build(BuildContext context) {
-    // 1. Aggregate Dentist Ticket Income strictly by ticket / payment dates
     double dailyIncome = 0;
     double weeklyIncome = 0;
     double monthlyIncome = 0;
@@ -4743,7 +5146,6 @@ class _RenmaDentalFinanceExpensesPanelState
       }
     }
 
-    // 2. Aggregate Misc Expenses & Material Purchases strictly by each expense ticket's date
     double dailyExp = 0;
     double weeklyExp = 0;
     double monthlyExp = 0;
@@ -4801,7 +5203,6 @@ class _RenmaDentalFinanceExpensesPanelState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Header with Misc Expense + Material Purchase Ticket buttons
           Wrap(
             spacing: 10,
             runSpacing: 10,
@@ -4875,7 +5276,6 @@ class _RenmaDentalFinanceExpensesPanelState
             ],
           ),
           const SizedBox(height: 16),
-          // 6 Responsive Cards: Daily, Weekly, Monthly, Yearly, Grand Total, Total Expenses
           if (_loading)
             const Padding(
               padding: EdgeInsets.all(24),
@@ -4965,7 +5365,6 @@ class _RenmaDentalFinanceExpensesPanelState
               },
             ),
             const SizedBox(height: 16),
-            // Date Controls + 3 Tabs (Dentist Tickets, Misc Expenses, Material Purchases)
             Wrap(
               spacing: 10,
               runSpacing: 10,
@@ -5618,115 +6017,568 @@ class _RenmaPatientDentalTicketsBoxState
   }
 }
 
+
 // ============================================================================
-// 3. 3D ANATOMICAL TOOTH WIDGET & PAINTER
+// 3. INTERACTIVE 3D TRANSLUCENT ARCH & NERVES DENTAL CHART (1–32 / FDI)
 // ============================================================================
-class _RenmaInteractiveToothTile extends StatefulWidget {
-  const _RenmaInteractiveToothTile({
-    required this.number,
-    required this.condition,
-    required this.fillColor,
-    required this.isHealthy,
+class _RenmaArchToothSpec {
+  const _RenmaArchToothSpec({
+    required this.universal,
+    required this.fdi,
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+    required this.angleDeg,
     required this.isUpper,
-    required this.toothKind,
-    required this.hasNote,
-    required this.tooltip,
-    required this.onTap,
+    required this.kind,
   });
 
-  final int number;
-  final String condition;
-  final Color fillColor;
-  final bool isHealthy;
+  final int universal;
+  final int fdi;
+  final double x;
+  final double y;
+  final double width;
+  final double height;
+  final double angleDeg;
   final bool isUpper;
-  final String toothKind;
-  final bool hasNote;
-  final String tooltip;
-  final VoidCallback onTap;
-
-  @override
-  State<_RenmaInteractiveToothTile> createState() =>
-      _RenmaInteractiveToothTileState();
+  final String kind;
 }
 
-class _RenmaInteractiveToothTileState
-    extends State<_RenmaInteractiveToothTile> {
-  bool _hovered = false;
+class RenmaInteractive3DArchChart extends StatefulWidget {
+  const RenmaInteractive3DArchChart({
+    super.key,
+    required this.toothMap,
+    required this.conditionColors,
+    required this.conditionLabel,
+    required this.tr,
+    required this.onToothTap,
+  });
+
+  final Map<int, Map<String, dynamic>> toothMap;
+  final Map<String, Color> conditionColors;
+  final String Function(String key) conditionLabel;
+  final String Function(String ku, String ar, String en) tr;
+  final ValueChanged<int> onToothTap;
+
+  @override
+  State<RenmaInteractive3DArchChart> createState() =>
+      _RenmaInteractive3DArchChartState();
+}
+
+class _RenmaInteractive3DArchChartState
+    extends State<RenmaInteractive3DArchChart>
+    with SingleTickerProviderStateMixin {
+  static const double _canvasW = 760.0;
+  static const double _canvasH = 740.0;
+  static const double _cx = _canvasW / 2;
+
+  double _rotX = 0.08;
+  double _rotY = 0.0;
+  double _zoom = 1.0;
+  bool _showNervesAndRoots = true;
+  bool _useUniversalNumbers = true;
+  bool _autoOrbit = false;
+  int? _hoveredFdi;
+
+  late final AnimationController _orbitController;
+
+  late final List<_RenmaArchToothSpec> _teeth = _buildAll32Specs();
+
+  static List<_RenmaArchToothSpec> _buildAll32Specs() {
+    const upperRightHalf = [
+      (u: 8, fdi: 11, dx: -24.0, y: 76.0, w: 45.0, h: 48.0, a: -8.0, k: 'incisor'),
+      (u: 7, fdi: 12, dx: -67.0, y: 90.0, w: 41.0, h: 46.0, a: -22.0, k: 'incisor'),
+      (u: 6, fdi: 13, dx: -105.0, y: 115.0, w: 43.0, h: 48.0, a: -38.0, k: 'canine'),
+      (u: 5, fdi: 14, dx: -136.0, y: 150.0, w: 45.0, h: 46.0, a: -54.0, k: 'premolar'),
+      (u: 4, fdi: 15, dx: -158.0, y: 190.0, w: 46.0, h: 46.0, a: -67.0, k: 'premolar'),
+      (u: 3, fdi: 16, dx: -174.0, y: 237.0, w: 51.0, h: 50.0, a: -78.0, k: 'molar'),
+      (u: 2, fdi: 17, dx: -185.0, y: 286.0, w: 49.0, h: 48.0, a: -84.0, k: 'molar'),
+      (u: 1, fdi: 18, dx: -190.0, y: 332.0, w: 45.0, h: 44.0, a: -88.0, k: 'molar'),
+    ];
+
+    const lowerRightHalf = [
+      (u: 25, fdi: 41, dx: -19.0, y: 626.0, w: 36.0, h: 46.0, a: 4.0, k: 'incisor'),
+      (u: 26, fdi: 42, dx: -56.0, y: 622.0, w: 37.0, h: 46.0, a: 12.0, k: 'incisor'),
+      (u: 27, fdi: 43, dx: -93.0, y: 606.0, w: 40.0, h: 48.0, a: 26.0, k: 'canine'),
+      (u: 28, fdi: 44, dx: -126.0, y: 578.0, w: 43.0, h: 46.0, a: 44.0, k: 'premolar'),
+      (u: 29, fdi: 45, dx: -152.0, y: 541.0, w: 45.0, h: 46.0, a: 60.0, k: 'premolar'),
+      (u: 30, fdi: 46, dx: -170.0, y: 496.0, w: 49.0, h: 48.0, a: 74.0, k: 'molar'),
+      (u: 31, fdi: 47, dx: -182.0, y: 448.0, w: 47.0, h: 46.0, a: 82.0, k: 'molar'),
+      (u: 32, fdi: 48, dx: -188.0, y: 402.0, w: 44.0, h: 43.0, a: 86.0, k: 'molar'),
+    ];
+
+    final list = <_RenmaArchToothSpec>[];
+
+    for (final t in upperRightHalf.reversed) {
+      list.add(_RenmaArchToothSpec(
+        universal: t.u,
+        fdi: t.fdi,
+        x: _cx + t.dx,
+        y: t.y,
+        width: t.w,
+        height: t.h,
+        angleDeg: t.a,
+        isUpper: true,
+        kind: t.k,
+      ));
+    }
+    for (final t in upperRightHalf) {
+      final mirrorU = 17 - t.u;
+      final mirrorFdi = t.fdi + 10;
+      list.add(_RenmaArchToothSpec(
+        universal: mirrorU,
+        fdi: mirrorFdi,
+        x: _cx - t.dx,
+        y: t.y,
+        width: t.w,
+        height: t.h,
+        angleDeg: -t.a,
+        isUpper: true,
+        kind: t.k,
+      ));
+    }
+    for (final t in lowerRightHalf.reversed) {
+      list.add(_RenmaArchToothSpec(
+        universal: t.u,
+        fdi: t.fdi,
+        x: _cx + t.dx,
+        y: t.y,
+        width: t.w,
+        height: t.h,
+        angleDeg: t.a,
+        isUpper: false,
+        kind: t.k,
+      ));
+    }
+    for (final t in lowerRightHalf) {
+      final mirrorU = 49 - t.u;
+      final mirrorFdi = t.fdi - 10;
+      list.add(_RenmaArchToothSpec(
+        universal: mirrorU,
+        fdi: mirrorFdi,
+        x: _cx - t.dx,
+        y: t.y,
+        width: t.w,
+        height: t.h,
+        angleDeg: -t.a,
+        isUpper: false,
+        kind: t.k,
+      ));
+    }
+
+    return list;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _orbitController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 7),
+    )..addListener(() {
+        if (_autoOrbit && mounted) {
+          setState(() {
+            final t = _orbitController.value * 2 * math.pi;
+            _rotY = math.sin(t) * 0.42;
+            _rotX = 0.14 + math.cos(t) * 0.16;
+          });
+        }
+      });
+  }
+
+  @override
+  void dispose() {
+    _orbitController.dispose();
+    super.dispose();
+  }
+
+  void _setViewPreset({
+    required double rx,
+    required double ry,
+    double? zoom,
+  }) {
+    setState(() {
+      _autoOrbit = false;
+      _orbitController.stop();
+      _rotX = rx;
+      _rotY = ry;
+      if (zoom != null) _zoom = zoom;
+    });
+  }
+
+  void _toggleAutoOrbit() {
+    setState(() {
+      _autoOrbit = !_autoOrbit;
+      if (_autoOrbit) {
+        _orbitController.repeat();
+      } else {
+        _orbitController.stop();
+      }
+    });
+  }
+
+  Widget _controlButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+    bool active = false,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: active
+              ? const Color(0xFF10B981)
+              : Colors.white.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: active
+                ? const Color(0xFF34D399)
+                : Colors.white.withValues(alpha: 0.22),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: Colors.white),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final width = widget.toothKind == 'molar'
-        ? 58.0
-        : (widget.toothKind == 'premolar' ? 50.0 : 45.0);
-    const height = 104.0;
-    final labelColor = widget.isHealthy
-        ? const Color(0xFF3A312A)
-        : (widget.condition == 'decay' || widget.condition == 'extracted'
-            ? Colors.white
-            : const Color(0xFF0E241E));
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final stageHeight = screenWidth >= 900
+        ? 720.0
+        : (screenWidth >= 600 ? 600.0 : 470.0);
 
-    return Tooltip(
-      message: widget.tooltip,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            curve: Curves.easeOutCubic,
-            transformAlignment: Alignment.center,
-            transform: Matrix4.identity()
-              ..translateByDouble(
-                  0.0, _hovered ? (widget.isUpper ? 5.0 : -5.0) : 0.0, 0.0, 1.0)
-              ..scaleByDouble(
-                  _hovered ? 1.12 : 1.0, _hovered ? 1.12 : 1.0, 1.0, 1.0),
-            child: SizedBox(
-              width: width,
-              height: height,
+    final matrix = Matrix4.identity()
+      ..setEntry(3, 2, 0.0014)
+      ..rotateX(_rotX)
+      ..rotateY(_rotY)
+      ..scale(_zoom, _zoom, _zoom);
+
+    return Container(
+      decoration: BoxDecoration(
+        gradient: const RadialGradient(
+          center: Alignment(0, -0.05),
+          radius: 1.05,
+          colors: [
+            Color(0xFF214054),
+            Color(0xFF162D3C),
+            Color(0xFF0C1A24),
+          ],
+          stops: [0.0, 0.58, 1.0],
+        ),
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(color: const Color(0xFF2E5870), width: 1.8),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF07131C).withValues(alpha: 0.45),
+            blurRadius: 24,
+            offset: const Offset(0, 12),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.24),
+              border: Border(
+                bottom: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+              ),
+            ),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    _controlButton(
+                      icon: Icons.center_focus_strong_rounded,
+                      label: widget.tr('پێشەوە', 'أمامي', 'Front'),
+                      onTap: () => _setViewPreset(rx: 0.06, ry: 0.0, zoom: 1.0),
+                    ),
+                    _controlButton(
+                      icon: Icons.threed_rotation_rounded,
+                      label: widget.tr('گۆشەی 3D', 'زاوية 3D', '3D Tilt'),
+                      onTap: () =>
+                          _setViewPreset(rx: 0.34, ry: -0.26, zoom: 1.02),
+                    ),
+                    _controlButton(
+                      icon: Icons.keyboard_arrow_up_rounded,
+                      label: widget.tr('شەویلگەی سەرەوە', 'الفك العلوي', 'Upper'),
+                      onTap: () =>
+                          _setViewPreset(rx: -0.32, ry: 0.0, zoom: 1.15),
+                    ),
+                    _controlButton(
+                      icon: Icons.keyboard_arrow_down_rounded,
+                      label: widget.tr('شەویلگەی خوارەوە', 'الفك السفلي', 'Lower'),
+                      onTap: () => _setViewPreset(rx: 0.36, ry: 0.0, zoom: 1.15),
+                    ),
+                    _controlButton(
+                      icon: _autoOrbit
+                          ? Icons.pause_circle_outline_rounded
+                          : Icons.autorenew_rounded,
+                      label: widget.tr('سووڕانەوەی 3D', 'دوران 3D', '3D Orbit'),
+                      active: _autoOrbit,
+                      onTap: _toggleAutoOrbit,
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    _controlButton(
+                      icon: Icons.hub_rounded,
+                      label: widget.tr('دەمار و ڕەگ', 'الأعصاب والجذور',
+                          'Nerves & Roots'),
+                      active: _showNervesAndRoots,
+                      onTap: () => setState(
+                          () => _showNervesAndRoots = !_showNervesAndRoots),
+                    ),
+                    _controlButton(
+                      icon: Icons.tag_rounded,
+                      label: _useUniversalNumbers ? '1–32' : 'FDI 11–48',
+                      active: _useUniversalNumbers,
+                      onTap: () => setState(
+                          () => _useUniversalNumbers = !_useUniversalNumbers),
+                    ),
+                    _controlButton(
+                      icon: Icons.zoom_in_rounded,
+                      label: '+',
+                      onTap: () => setState(
+                          () => _zoom = (_zoom + 0.14).clamp(0.72, 1.85)),
+                    ),
+                    _controlButton(
+                      icon: Icons.zoom_out_rounded,
+                      label: '-',
+                      onTap: () => setState(
+                          () => _zoom = (_zoom - 0.14).clamp(0.72, 1.85)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          GestureDetector(
+            onPanStart: (_) {
+              if (_autoOrbit) {
+                setState(() {
+                  _autoOrbit = false;
+                  _orbitController.stop();
+                });
+              }
+            },
+            onPanUpdate: (details) {
+              setState(() {
+                _rotY = (_rotY - details.delta.dx * 0.0065).clamp(-0.85, 0.85);
+                _rotX = (_rotX + details.delta.dy * 0.0065).clamp(-0.65, 0.65);
+              });
+            },
+            onDoubleTap: () => _setViewPreset(rx: 0.08, ry: 0.0, zoom: 1.0),
+            child: MouseRegion(
+              cursor: SystemMouseCursors.grab,
+              child: SizedBox(
+                width: double.infinity,
+                height: stageHeight,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 10),
+                      child: FittedBox(
+                        fit: BoxFit.contain,
+                        child: Transform(
+                          alignment: Alignment.center,
+                          transform: matrix,
+                          child: SizedBox(
+                            width: _canvasW,
+                            height: _canvasH,
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                Positioned.fill(
+                                  child: IgnorePointer(
+                                    child: CustomPaint(
+                                      painter: _Renma3DArchGumAndNervesPainter(
+                                        teeth: _teeth,
+                                        toothMap: widget.toothMap,
+                                        showNervesAndRoots: _showNervesAndRoots,
+                                        rotX: _rotX,
+                                        rotY: _rotY,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                for (final spec in _teeth) _buildToothNode(spec),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      bottom: 10,
+                      child: IgnorePointer(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.35),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.14),
+                            ),
+                          ),
+                          child: Text(
+                            widget.tr(
+                              'ڕابکێشە بۆ سووڕانەوەی 3D • کلیک لە هەر ددانێک بکە بۆ دەستکاری • دووجار کلیک بۆ ڕێسێت',
+                              'اسحب للتدوير ثلاثي الأبعاد • اضغط على أي سن للتعديل • نقرتان لإعادة الضبط',
+                              'Drag to rotate 3D • Tap any tooth to edit • Double-tap to reset',
+                            ),
+                            style: const TextStyle(
+                              color: Color(0xFFD6E8F5),
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildToothNode(_RenmaArchToothSpec spec) {
+    final rec = widget.toothMap[spec.fdi];
+    final cond = (rec?['condition'] ?? 'healthy').toString();
+    final note = (rec?['notes'] ?? '').toString().trim();
+    final docName = (rec?['doctor_name'] ?? '').toString().trim();
+    final fillColor = widget.conditionColors[cond] ?? Colors.white;
+    final isHealthy = cond == 'healthy' || fillColor == Colors.white;
+    final hovered = _hoveredFdi == spec.fdi;
+    final displayNum =
+        _useUniversalNumbers ? '${spec.universal}' : '${spec.fdi}';
+
+    final tooltipText = [
+      '${widget.tr('ددان', 'سن', 'Tooth')} #${spec.universal} (FDI: ${spec.fdi})',
+      widget.conditionLabel(cond),
+      if (docName.isNotEmpty) docName,
+      if (note.isNotEmpty) note,
+    ].join('\n');
+
+    final boxW = spec.width + 14;
+    final boxH = spec.height + 14;
+
+    return Positioned(
+      left: spec.x - boxW / 2,
+      top: spec.y - boxH / 2,
+      width: boxW,
+      height: boxH,
+      child: Tooltip(
+        message: tooltipText,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hoveredFdi = spec.fdi),
+          onExit: (_) {
+            if (_hoveredFdi == spec.fdi) setState(() => _hoveredFdi = null);
+          },
+          child: GestureDetector(
+            onTap: () => widget.onToothTap(spec.fdi),
+            child: AnimatedScale(
+              scale: hovered ? 1.18 : 1.0,
+              duration: const Duration(milliseconds: 140),
+              curve: Curves.easeOutCubic,
               child: Stack(
                 alignment: Alignment.center,
                 children: [
-                  CustomPaint(
-                    size: Size(width, height),
-                    painter: _RenmaAnatomicalToothPainter(
-                      condition: widget.condition,
-                      fillColor: widget.fillColor,
-                      isHealthy: widget.isHealthy,
-                      isUpper: widget.isUpper,
-                      toothKind: widget.toothKind,
-                      hovered: _hovered,
-                    ),
-                  ),
-                  Positioned(
-                    top: widget.isUpper ? 58 : 20,
-                    child: Text(
-                      '${widget.number}',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w900,
-                        color: labelColor,
-                        shadows: widget.isHealthy
-                            ? const [
-                                Shadow(color: Colors.white, blurRadius: 3),
-                              ]
-                            : const [
-                                Shadow(color: Color(0x77000000), blurRadius: 3),
-                              ],
+                  Transform.rotate(
+                    angle: spec.angleDeg * math.pi / 180.0,
+                    child: CustomPaint(
+                      size: Size(spec.width, spec.height),
+                      painter: _Renma3DArchToothPainter(
+                        condition: cond,
+                        fillColor: fillColor,
+                        isHealthy: isHealthy,
+                        kind: spec.kind,
+                        hovered: hovered,
+                        lightShiftX: _rotY * 0.6,
+                        lightShiftY: _rotX * 0.6,
                       ),
                     ),
                   ),
-                  if (widget.hasNote)
+                  Text(
+                    displayNum,
+                    style: TextStyle(
+                      fontSize: spec.kind == 'incisor' && !spec.isUpper
+                          ? 12.5
+                          : 13.5,
+                      fontWeight: FontWeight.w900,
+                      color: isHealthy
+                          ? const Color(0xFF1F242B)
+                          : (cond == 'decay' ||
+                                  cond == 'extracted' ||
+                                  cond == 'crown' ||
+                                  cond == 'filling'
+                              ? Colors.white
+                              : const Color(0xFF0E241E)),
+                      shadows: isHealthy
+                          ? const [
+                              Shadow(color: Colors.white, blurRadius: 4),
+                            ]
+                          : const [
+                              Shadow(color: Color(0x99000000), blurRadius: 4),
+                            ],
+                    ),
+                  ),
+                  if (note.isNotEmpty)
                     Positioned(
-                      top: widget.isUpper ? 75 : 6,
+                      top: 4,
+                      right: 6,
                       child: Container(
-                        width: 7.5,
-                        height: 7.5,
+                        width: 9,
+                        height: 9,
                         decoration: BoxDecoration(
                           color: const Color(0xFFF59E0B),
                           shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 1.2),
+                          border: Border.all(color: Colors.white, width: 1.5),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x88F59E0B),
+                              blurRadius: 6,
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -5740,223 +6592,529 @@ class _RenmaInteractiveToothTileState
   }
 }
 
-class _RenmaAnatomicalToothPainter extends CustomPainter {
-  const _RenmaAnatomicalToothPainter({
+class _Renma3DArchGumAndNervesPainter extends CustomPainter {
+  const _Renma3DArchGumAndNervesPainter({
+    required this.teeth,
+    required this.toothMap,
+    required this.showNervesAndRoots,
+    required this.rotX,
+    required this.rotY,
+  });
+
+  final List<_RenmaArchToothSpec> teeth;
+  final Map<int, Map<String, dynamic>> toothMap;
+  final bool showNervesAndRoots;
+  final double rotX;
+  final double rotY;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final upperTeeth = teeth.where((t) => t.isUpper).toList();
+    final lowerTeeth = teeth.where((t) => !t.isUpper).toList();
+    final cx = size.width / 2;
+
+    _drawUpperGumArch(canvas, size, cx);
+    _drawLowerGumArch(canvas, size, cx);
+
+    if (showNervesAndRoots) {
+      for (final t in upperTeeth) {
+        _drawToothRoot(canvas, t, cx);
+      }
+      for (final t in lowerTeeth) {
+        _drawToothRoot(canvas, t, cx);
+      }
+
+      _drawArchNerveNetwork(canvas, upperTeeth, cx, isUpper: true);
+      _drawArchNerveNetwork(canvas, lowerTeeth, cx, isUpper: false);
+    }
+
+    _drawGumTranslucentSheen(canvas, size, cx, isUpper: true);
+    _drawGumTranslucentSheen(canvas, size, cx, isUpper: false);
+  }
+
+  Path _buildUpperArchCurve(double cx, {double inset = 0.0}) {
+    final p = Path();
+    p.moveTo(cx - (190 - inset), 336 - inset * 0.15);
+    p.cubicTo(
+      cx - (195 - inset),
+      210,
+      cx - (138 - inset),
+      84 + inset * 0.85,
+      cx,
+      82 + inset * 0.9,
+    );
+    p.cubicTo(
+      cx + (138 - inset),
+      84 + inset * 0.85,
+      cx + (195 - inset),
+      210,
+      cx + (190 - inset),
+      336 - inset * 0.15,
+    );
+    return p;
+  }
+
+  Path _buildLowerArchCurve(double cx, {double expandY = 0.0, double expandX = 0.0}) {
+    final p = Path();
+    p.moveTo(cx - (190 + expandX), 400);
+    p.cubicTo(
+      cx - (206 + expandX),
+      528 + expandY * 0.4,
+      cx - (142 + expandX),
+      658 + expandY,
+      cx,
+      664 + expandY,
+    );
+    p.cubicTo(
+      cx + (142 + expandX),
+      658 + expandY,
+      cx + (206 + expandX),
+      528 + expandY * 0.4,
+      cx + (190 + expandX),
+      400,
+    );
+    return p;
+  }
+
+  void _drawUpperGumArch(Canvas canvas, Size size, double cx) {
+    final archPath = _buildUpperArchCurve(cx, inset: 12);
+
+    canvas.drawPath(
+      archPath.shift(Offset(rotY * 14, 14 + rotX * 10)),
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.48)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 76
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 18),
+    );
+
+    canvas.drawPath(
+      archPath,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color(0xFFD97D8F),
+            Color(0xFFC05F74),
+            Color(0xFF9C4257),
+          ],
+        ).createShader(Rect.fromLTWH(cx - 240, 40, 480, 340))
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 70
+        ..strokeCap = StrokeCap.round,
+    );
+
+    canvas.drawPath(
+      archPath,
+      Paint()
+        ..color = const Color(0xFFEA96A6).withValues(alpha: 0.58)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 52
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+    );
+  }
+
+  void _drawLowerGumArch(Canvas canvas, Size size, double cx) {
+    final archPath = _buildLowerArchCurve(cx, expandY: 16, expandX: 6);
+
+    canvas.drawPath(
+      archPath.shift(Offset(rotY * 14, 16 + rotX * 10)),
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.52)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 92
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 20),
+    );
+
+    canvas.drawPath(
+      archPath,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color(0xFFC9687C),
+            Color(0xFFD98092),
+            Color(0xFF964254),
+          ],
+        ).createShader(Rect.fromLTWH(cx - 250, 380, 500, 340))
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 84
+        ..strokeCap = StrokeCap.round,
+    );
+
+    canvas.drawPath(
+      archPath,
+      Paint()
+        ..color = const Color(0xFFE795A6).withValues(alpha: 0.42)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 64
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+    );
+  }
+
+  void _drawToothRoot(Canvas canvas, _RenmaArchToothSpec t, double cx) {
+    final rec = toothMap[t.fdi];
+    final cond = (rec?['condition'] ?? 'healthy').toString();
+    if (cond == 'extracted') return;
+
+    final Offset dir;
+    final double rootLen;
+    if (t.isUpper) {
+      final centerTarget = Offset(cx, 265);
+      final v = centerTarget - Offset(t.x, t.y);
+      dir = v.distance > 0 ? v / v.distance : const Offset(0, 1);
+      rootLen = t.kind == 'molar' ? 30.0 : 34.0;
+    } else {
+      final centerFrom = Offset(cx, 445);
+      final v = Offset(t.x, t.y) - centerFrom;
+      final outDir = v.distance > 0 ? v / v.distance : const Offset(0, 1);
+      dir = Offset(outDir.dx * 0.45, (outDir.dy * 0.7 + 0.85)).normalizeOrDown();
+      rootLen = t.kind == 'incisor' ? 56.0 : (t.kind == 'canine' ? 62.0 : 48.0);
+    }
+
+    final start = Offset(t.x, t.y) + dir * (t.height * 0.22);
+    final tip = start + dir * rootLen;
+    final perp = Offset(-dir.dy, dir.dx);
+
+    if (cond == 'implant') {
+      final screwPaint = Paint()
+        ..color = const Color(0xFF94A3B8)
+        ..strokeWidth = 10
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(start, tip, screwPaint);
+      final threadPaint = Paint()
+        ..color = const Color(0xFFE2E8F0)
+        ..strokeWidth = 2.0;
+      for (var i = 1; i <= 5; i++) {
+        final p = Offset.lerp(start, tip, i / 6.0)!;
+        canvas.drawLine(p - perp * 6.5, p + perp * 6.5, threadPaint);
+      }
+      return;
+    }
+
+    final rootHalfW = t.kind == 'molar' ? 10.5 : 8.5;
+    final path = Path()
+      ..moveTo(start.dx - perp.dx * rootHalfW, start.dy - perp.dy * rootHalfW)
+      ..quadraticBezierTo(
+        (start.dx + tip.dx) / 2 - perp.dx * (rootHalfW * 0.65),
+        (start.dy + tip.dy) / 2 - perp.dy * (rootHalfW * 0.65),
+        tip.dx,
+        tip.dy,
+      )
+      ..quadraticBezierTo(
+        (start.dx + tip.dx) / 2 + perp.dx * (rootHalfW * 0.65),
+        (start.dy + tip.dy) / 2 + perp.dy * (rootHalfW * 0.65),
+        start.dx + perp.dx * rootHalfW,
+        start.dy + perp.dy * rootHalfW,
+      )
+      ..close();
+
+    final isRootCanal = cond == 'root_canal';
+    final rootGradient = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: isRootCanal
+          ? const [Color(0xFFFBBF24), Color(0xFFD97706)]
+          : const [Color(0xFFDAB483), Color(0xFFA6784B)],
+    ).createShader(Rect.fromPoints(start, tip).inflate(16));
+
+    canvas.drawPath(
+      path,
+      Paint()
+        ..shader = rootGradient
+        ..colorFilter = ColorFilter.mode(
+          Colors.white.withValues(alpha: t.isUpper ? 0.68 : 0.84),
+          BlendMode.modulate,
+        ),
+    );
+  }
+
+  void _drawArchNerveNetwork(
+    Canvas canvas,
+    List<_RenmaArchToothSpec> archTeeth,
+    double cx, {
+    required bool isUpper,
+  }) {
+    final trunk = isUpper
+        ? _buildUpperArchCurve(cx, inset: 34)
+        : _buildLowerArchCurve(cx, expandY: 32, expandX: 12);
+
+    canvas.drawPath(
+      trunk,
+      Paint()
+        ..color = const Color(0xFFF59E0B).withValues(alpha: 0.55)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 7.5
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+    );
+
+    canvas.drawPath(
+      trunk,
+      Paint()
+        ..color = const Color(0xFFFDE047).withValues(alpha: 0.92)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.6
+        ..strokeCap = StrokeCap.round,
+    );
+
+    for (final t in archTeeth) {
+      final rec = toothMap[t.fdi];
+      final cond = (rec?['condition'] ?? 'healthy').toString();
+      if (cond == 'extracted') continue;
+
+      final isRootCanal = cond == 'root_canal';
+      final branchColor =
+          isRootCanal ? const Color(0xFFFF6B00) : const Color(0xFFFDE047);
+
+      final Offset trunkAnchor;
+      if (isUpper) {
+        final centerTarget = Offset(cx, 265);
+        final v = centerTarget - Offset(t.x, t.y);
+        final dir = v.distance > 0 ? v / v.distance : const Offset(0, 1);
+        trunkAnchor = Offset(t.x, t.y) + dir * 36;
+      } else {
+        final centerFrom = Offset(cx, 445);
+        final v = Offset(t.x, t.y) - centerFrom;
+        final outDir = v.distance > 0 ? v / v.distance : const Offset(0, 1);
+        final dir =
+            Offset(outDir.dx * 0.45, (outDir.dy * 0.7 + 0.85)).normalizeOrDown();
+        trunkAnchor = Offset(t.x, t.y) + dir * 56;
+      }
+
+      final mid = Offset.lerp(trunkAnchor, Offset(t.x, t.y), 0.52)! +
+          Offset(t.x < cx ? 5 : -5, isUpper ? 4 : -4);
+
+      final branch = Path()
+        ..moveTo(trunkAnchor.dx, trunkAnchor.dy)
+        ..quadraticBezierTo(mid.dx, mid.dy, t.x, t.y);
+
+      canvas.drawPath(
+        branch,
+        Paint()
+          ..color = branchColor.withValues(alpha: isRootCanal ? 0.85 : 0.45)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = isRootCanal ? 4.5 : 3.0
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5),
+      );
+      canvas.drawPath(
+        branch,
+        Paint()
+          ..color = branchColor.withValues(alpha: 0.92)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = isRootCanal ? 2.0 : 1.35,
+      );
+    }
+  }
+
+  void _drawGumTranslucentSheen(
+    Canvas canvas,
+    Size size,
+    double cx, {
+    required bool isUpper,
+  }) {
+    final sheenPath = isUpper
+        ? _buildUpperArchCurve(cx, inset: 22)
+        : _buildLowerArchCurve(cx, expandY: 4, expandX: 2);
+
+    canvas.drawPath(
+      sheenPath,
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.17)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 10
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _Renma3DArchGumAndNervesPainter old) {
+    return old.toothMap != toothMap ||
+        old.showNervesAndRoots != showNervesAndRoots ||
+        old.rotX != rotX ||
+        old.rotY != rotY;
+  }
+}
+
+extension _RenmaOffsetNorm on Offset {
+  Offset normalizeOrDown() {
+    final d = distance;
+    return d > 0.0001 ? this / d : const Offset(0, 1);
+  }
+}
+
+class _Renma3DArchToothPainter extends CustomPainter {
+  const _Renma3DArchToothPainter({
     required this.condition,
     required this.fillColor,
     required this.isHealthy,
-    required this.isUpper,
-    required this.toothKind,
+    required this.kind,
     required this.hovered,
+    required this.lightShiftX,
+    required this.lightShiftY,
   });
 
   final String condition;
   final Color fillColor;
   final bool isHealthy;
-  final bool isUpper;
-  final String toothKind;
+  final String kind;
   final bool hovered;
+  final double lightShiftX;
+  final double lightShiftY;
 
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
-
-    final rootPath = Path();
-    final crownPath = Path();
-    final gumPath = Path();
-
-    if (isUpper) {
-      final splitY = h * 0.46;
-      if (toothKind == 'molar') {
-        rootPath.moveTo(w * 0.16, splitY + 5);
-        rootPath.quadraticBezierTo(w * 0.14, h * 0.12, w * 0.28, h * 0.04);
-        rootPath.quadraticBezierTo(w * 0.38, h * 0.19, w * 0.45, splitY + 3);
-        rootPath.lineTo(w * 0.55, splitY + 3);
-        rootPath.quadraticBezierTo(w * 0.62, h * 0.19, w * 0.72, h * 0.04);
-        rootPath.quadraticBezierTo(w * 0.86, h * 0.12, w * 0.84, splitY + 5);
-        rootPath.close();
-      } else if (toothKind == 'premolar') {
-        rootPath.moveTo(w * 0.24, splitY + 5);
-        rootPath.quadraticBezierTo(w * 0.30, h * 0.08, w * 0.50, h * 0.04);
-        rootPath.quadraticBezierTo(w * 0.70, h * 0.08, w * 0.76, splitY + 5);
-        rootPath.close();
-      } else {
-        rootPath.moveTo(w * 0.30, splitY + 5);
-        rootPath.quadraticBezierTo(w * 0.42, h * 0.10, w * 0.50, h * 0.03);
-        rootPath.quadraticBezierTo(w * 0.58, h * 0.10, w * 0.70, splitY + 5);
-        rootPath.close();
-      }
-
-      crownPath.moveTo(w * 0.10, splitY);
-      crownPath.quadraticBezierTo(w * 0.50, splitY - 8, w * 0.90, splitY);
-      crownPath.quadraticBezierTo(w * 0.98, h * 0.74, w * 0.84, h * 0.92);
-      if (toothKind == 'molar') {
-        crownPath.quadraticBezierTo(w * 0.68, h * 0.99, w * 0.50, h * 0.93);
-        crownPath.quadraticBezierTo(w * 0.32, h * 0.99, w * 0.16, h * 0.92);
-      } else {
-        crownPath.quadraticBezierTo(w * 0.50, h * 1.00, w * 0.16, h * 0.92);
-      }
-      crownPath.quadraticBezierTo(w * 0.02, h * 0.74, w * 0.10, splitY);
-      crownPath.close();
-
-      gumPath.moveTo(0, splitY - 6);
-      gumPath.quadraticBezierTo(w * 0.50, splitY - 14, w, splitY - 6);
-      gumPath.lineTo(w, splitY + 6);
-      gumPath.quadraticBezierTo(w * 0.50, splitY - 2, 0, splitY + 6);
-      gumPath.close();
-    } else {
-      final splitY = h * 0.54;
-      crownPath.moveTo(w * 0.16, h * 0.08);
-      if (toothKind == 'molar') {
-        crownPath.quadraticBezierTo(w * 0.32, h * 0.01, w * 0.50, h * 0.07);
-        crownPath.quadraticBezierTo(w * 0.68, h * 0.01, w * 0.84, h * 0.08);
-      } else {
-        crownPath.quadraticBezierTo(w * 0.50, h * 0.00, w * 0.84, h * 0.08);
-      }
-      crownPath.quadraticBezierTo(w * 0.98, h * 0.26, w * 0.90, splitY);
-      crownPath.quadraticBezierTo(w * 0.50, splitY + 8, w * 0.10, splitY);
-      crownPath.quadraticBezierTo(w * 0.02, h * 0.26, w * 0.16, h * 0.08);
-      crownPath.close();
-
-      if (toothKind == 'molar') {
-        rootPath.moveTo(w * 0.16, splitY - 5);
-        rootPath.quadraticBezierTo(w * 0.14, h * 0.88, w * 0.28, h * 0.96);
-        rootPath.quadraticBezierTo(w * 0.38, h * 0.81, w * 0.45, splitY - 3);
-        rootPath.lineTo(w * 0.55, splitY - 3);
-        rootPath.quadraticBezierTo(w * 0.62, h * 0.81, w * 0.72, h * 0.96);
-        rootPath.quadraticBezierTo(w * 0.86, h * 0.88, w * 0.84, splitY - 5);
-        rootPath.close();
-      } else if (toothKind == 'premolar') {
-        rootPath.moveTo(w * 0.24, splitY - 5);
-        rootPath.quadraticBezierTo(w * 0.30, h * 0.92, w * 0.50, h * 0.96);
-        rootPath.quadraticBezierTo(w * 0.70, h * 0.92, w * 0.76, splitY - 5);
-        rootPath.close();
-      } else {
-        rootPath.moveTo(w * 0.30, splitY - 5);
-        rootPath.quadraticBezierTo(w * 0.42, h * 0.90, w * 0.50, h * 0.97);
-        rootPath.quadraticBezierTo(w * 0.58, h * 0.90, w * 0.70, splitY - 5);
-        rootPath.close();
-      }
-
-      gumPath.moveTo(0, splitY - 6);
-      gumPath.quadraticBezierTo(w * 0.50, splitY + 2, w, splitY - 6);
-      gumPath.lineTo(w, splitY + 6);
-      gumPath.quadraticBezierTo(w * 0.50, splitY + 14, 0, splitY + 6);
-      gumPath.close();
-    }
-
     final bounds = Rect.fromLTWH(0, 0, w, h);
 
-    final rootShader = LinearGradient(
-      begin: Alignment.centerLeft,
-      end: Alignment.centerRight,
-      colors: isHealthy
-          ? const [
-              Color(0xFFA68B64),
-              Color(0xFFECDDC4),
-              Color(0xFFF6EBD8),
-              Color(0xFF9C7E54),
-            ]
-          : [
-              fillColor.withValues(alpha: 0.40),
-              fillColor.withValues(alpha: 0.78),
-              fillColor.withValues(alpha: 0.45),
-            ],
-      stops: isHealthy ? const [0.0, 0.32, 0.65, 1.0] : const [0.0, 0.5, 1.0],
-    ).createShader(bounds);
+    final Path crown = Path();
+    if (kind == 'molar') {
+      crown.addRRect(
+        RRect.fromRectAndCorners(
+          Rect.fromLTWH(w * 0.04, h * 0.06, w * 0.92, h * 0.88),
+          topLeft: Radius.circular(w * 0.34),
+          topRight: Radius.circular(w * 0.34),
+          bottomLeft: Radius.circular(w * 0.30),
+          bottomRight: Radius.circular(w * 0.30),
+        ),
+      );
+    } else if (kind == 'premolar') {
+      crown.addRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.06, h * 0.08, w * 0.88, h * 0.84),
+          Radius.circular(w * 0.38),
+        ),
+      );
+    } else if (kind == 'canine') {
+      crown.moveTo(w * 0.50, h * 0.04);
+      crown.cubicTo(w * 0.88, h * 0.14, w * 0.96, h * 0.62, w * 0.78, h * 0.90);
+      crown.quadraticBezierTo(w * 0.50, h * 0.98, w * 0.22, h * 0.90);
+      crown.cubicTo(w * 0.04, h * 0.62, w * 0.12, h * 0.14, w * 0.50, h * 0.04);
+      crown.close();
+    } else {
+      crown.addRRect(
+        RRect.fromRectAndCorners(
+          Rect.fromLTWH(w * 0.08, h * 0.05, w * 0.84, h * 0.90),
+          topLeft: Radius.circular(w * 0.22),
+          topRight: Radius.circular(w * 0.22),
+          bottomLeft: Radius.circular(w * 0.36),
+          bottomRight: Radius.circular(w * 0.36),
+        ),
+      );
+    }
 
-    final crownShader = RadialGradient(
-      center: Alignment(-0.28, isUpper ? 0.18 : -0.25),
+    canvas.drawPath(
+      crown.shift(Offset(1.8 + lightShiftX * 3, hovered ? 6.5 : 3.8)),
+      Paint()
+        ..color = Colors.black.withValues(alpha: hovered ? 0.58 : 0.40)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, hovered ? 9 : 5.5),
+    );
+
+    if (condition == 'extracted') {
+      canvas.drawPath(
+        crown,
+        Paint()..color = const Color(0xFF1E293B).withValues(alpha: 0.68),
+      );
+      canvas.drawPath(
+        crown,
+        Paint()
+          ..color = const Color(0xFFEF4444)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0,
+      );
+      final xPaint = Paint()
+        ..color = const Color(0xFFEF4444)
+        ..strokeWidth = 2.8
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(
+          Offset(w * 0.22, h * 0.22), Offset(w * 0.78, h * 0.78), xPaint);
+      canvas.drawLine(
+          Offset(w * 0.78, h * 0.22), Offset(w * 0.22, h * 0.78), xPaint);
+      return;
+    }
+
+    final centerAlign = Alignment(
+      (-0.26 + lightShiftX).clamp(-0.7, 0.7),
+      (-0.28 + lightShiftY).clamp(-0.7, 0.7),
+    );
+
+    final shader = RadialGradient(
+      center: centerAlign,
       radius: 0.95,
       colors: isHealthy
           ? const [
               Color(0xFFFFFFFF),
-              Color(0xFFF7F4EC),
-              Color(0xFFDAD2C5),
-              Color(0xFFB1A798),
+              Color(0xFFF6F2E9),
+              Color(0xFFDDD5C7),
+              Color(0xFFB5AA9A),
             ]
           : [
-              Color.lerp(fillColor, Colors.white, 0.35)!,
+              Color.lerp(fillColor, Colors.white, 0.42)!,
               fillColor,
-              Color.lerp(fillColor, Colors.black, 0.25)!,
+              Color.lerp(fillColor, Colors.black, 0.28)!,
             ],
       stops: isHealthy ? const [0.0, 0.42, 0.78, 1.0] : const [0.0, 0.55, 1.0],
     ).createShader(bounds);
 
-    canvas.drawPath(
-      rootPath.shift(const Offset(1.5, 3.5)),
-      Paint()
-        ..color = Colors.black.withValues(alpha: 0.26)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
-    );
-    canvas.drawPath(rootPath, Paint()..shader = rootShader);
+    canvas.drawPath(crown, Paint()..shader = shader);
 
-    canvas.drawPath(
-      gumPath,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xFFC86D82), Color(0xFFE79BAD), Color(0xFFB5566C)],
-        ).createShader(bounds),
-    );
+    if (kind == 'molar' || kind == 'premolar') {
+      final groovePaint = Paint()
+        ..color = (isHealthy ? const Color(0xFF8C7D6B) : Colors.black)
+            .withValues(alpha: 0.24)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(
+          Offset(w * 0.28, h * 0.50), Offset(w * 0.72, h * 0.50), groovePaint);
+      if (kind == 'molar') {
+        canvas.drawLine(Offset(w * 0.50, h * 0.28), Offset(w * 0.50, h * 0.72),
+            groovePaint);
+      }
+    }
 
-    canvas.drawPath(
-      crownPath.shift(Offset(1.5, hovered ? 6.0 : 3.5)),
-      Paint()
-        ..color = Colors.black.withValues(alpha: hovered ? 0.38 : 0.25)
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, hovered ? 8 : 5),
-    );
-    canvas.drawPath(crownPath, Paint()..shader = crownShader);
-
-    final glossY = isUpper ? h * 0.58 : h * 0.17;
-    final glossRect = Rect.fromLTWH(w * 0.22, glossY, w * 0.20, h * 0.20);
     canvas.drawOval(
-      glossRect,
+      Rect.fromLTWH(w * 0.20, h * 0.16, w * 0.28, h * 0.18),
       Paint()
-        ..color = Colors.white.withValues(alpha: isHealthy ? 0.78 : 0.32)
+        ..color = Colors.white.withValues(alpha: isHealthy ? 0.72 : 0.34)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5),
     );
 
     canvas.drawPath(
-      crownPath,
+      crown,
       Paint()
-        ..color = hovered ? const Color(0xFF14775C) : const Color(0xFF7D7469)
+        ..color = hovered
+            ? const Color(0xFF34D399)
+            : (isHealthy
+                ? const Color(0xFF8C8175).withValues(alpha: 0.75)
+                : Colors.white.withValues(alpha: 0.55))
         ..style = PaintingStyle.stroke
-        ..strokeWidth = hovered ? 2.2 : 1.1,
+        ..strokeWidth = hovered ? 2.6 : 1.15,
     );
 
-    if (condition == 'extracted') {
-      final xPaint = Paint()
-        ..color = const Color(0xFFDC2626)
-        ..strokeWidth = 2.8
-        ..strokeCap = StrokeCap.round;
+    if (condition == 'braces') {
       canvas.drawLine(
-          Offset(w * 0.20, h * 0.22), Offset(w * 0.80, h * 0.78), xPaint);
-      canvas.drawLine(
-          Offset(w * 0.80, h * 0.22), Offset(w * 0.20, h * 0.78), xPaint);
-    } else if (condition == 'braces') {
-      final wireY = isUpper ? h * 0.74 : h * 0.26;
-      canvas.drawLine(
-        Offset(0, wireY),
-        Offset(w, wireY),
+        Offset(0, h * 0.50),
+        Offset(w, h * 0.50),
         Paint()
           ..color = const Color(0xFF0E7490)
           ..strokeWidth = 2.4,
       );
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromCenter(center: Offset(w * 0.5, wireY), width: 13, height: 11),
-          const Radius.circular(3),
-        ),
-        Paint()..color = const Color(0xFFF8FAFC),
+      final bracket = RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(w * 0.5, h * 0.5), width: 13, height: 11),
+        const Radius.circular(3),
       );
+      canvas.drawRRect(bracket, Paint()..color = const Color(0xFFF8FAFC));
       canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromCenter(center: Offset(w * 0.5, wireY), width: 13, height: 11),
-          const Radius.circular(3),
-        ),
+        bracket,
         Paint()
           ..color = const Color(0xFF0E7490)
           ..style = PaintingStyle.stroke
@@ -5966,13 +7124,13 @@ class _RenmaAnatomicalToothPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _RenmaAnatomicalToothPainter old) {
+  bool shouldRepaint(covariant _Renma3DArchToothPainter old) {
     return old.condition != condition ||
         old.fillColor != fillColor ||
         old.isHealthy != isHealthy ||
-        old.isUpper != isUpper ||
-        old.toothKind != toothKind ||
-        old.hovered != hovered;
+        old.kind != kind ||
+        old.hovered != hovered ||
+        old.lightShiftX != lightShiftX ||
+        old.lightShiftY != lightShiftY;
   }
 }
-

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'facebook_home.dart';
 import 'login_screen.dart';
 import 'renma_language.dart';
 
@@ -75,7 +76,7 @@ class _RenmaHealthAppState extends State<RenmaHealthApp> {
         renmaNavigatorKey.currentState?.pushAndRemoveUntil<void>(
           MaterialPageRoute<void>(
             settings: const RouteSettings(name: '/login'),
-            builder: (_) => LoginScreen(),
+            builder: (_) => const LoginScreen(),
           ),
           (route) => false,
         );
@@ -87,6 +88,23 @@ class _RenmaHealthAppState extends State<RenmaHealthApp> {
   void dispose() {
     _authSubscription?.cancel();
     super.dispose();
+  }
+
+  /// ئەگەر بەکارهێنەر (نەخۆش) پێشتر چووبێتە ژوورەوە، ڕاستەوخۆ وەک فەیسبووک
+  /// دەچێتە ناو شاشەی سەرەکی (FacebookHome) بێ دووبارە داواکردنی Login.
+  Widget _resolveInitialScreen() {
+    final session = supabase.auth.currentSession;
+    final user = session?.user;
+    if (user != null) {
+      final role = (user.userMetadata?['role'] ?? '').toString().trim();
+      final email = (user.email ?? '').toLowerCase();
+      final isPatient =
+          role == 'patient' || email.endsWith('@patient.renma.app');
+      if (isPatient) {
+        return const FacebookHome();
+      }
+    }
+    return const LoginScreen();
   }
 
   @override
@@ -160,7 +178,7 @@ class _RenmaHealthAppState extends State<RenmaHealthApp> {
             );
           },
 
-          home: LoginScreen(),
+          home: _resolveInitialScreen(),
         );
       },
     );

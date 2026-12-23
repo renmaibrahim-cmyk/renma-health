@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:html' as html;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+import 'dart:ui_web' as ui_web;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -263,28 +264,70 @@ class _FacebookHomeState extends State<FacebookHome> {
     _loadActivePatientInfo();
   }
 
+  String _formatAgeDisplay(String raw) {
+    final clean = raw.replaceAll(RegExp(r'[^0-9]'), '');
+    final numVal = int.tryParse(clean);
+    if (numVal == null || numVal <= 0) return raw;
+    final currentYear = DateTime.now().year;
+    if (numVal >= 1900 && numVal <= currentYear) {
+      final age = currentYear - numVal;
+      return '$age ساڵ (موالید $numVal)';
+    }
+    return '$numVal ساڵ';
+  }
+
   void _loadActivePatientInfo() {
+    bool loaded = false;
     if (kIsWeb) {
       try {
         final activeRaw = html.window.localStorage['renma_active_user'];
         if (activeRaw != null && activeRaw.isNotEmpty) {
           final data = jsonDecode(activeRaw);
           setState(() {
-            patientFullName = data['fullName'] ?? 'نەخۆشی بەڕێز';
-            patientAge = data['age']?.toString() ?? '';
+            patientFullName = data['fullName'] ?? data['name'] ?? 'نەخۆشی بەڕێز';
+            patientAge = (data['birthYear'] ?? data['birth_year'] ?? data['age'] ?? '').toString();
             patientPhone = data['phone'] ?? '';
             healthIdCode = data['healthId'] ?? '';
           });
+          loaded = true;
           _fetchRealScannableQrCode();
-        } else {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            Navigator.pushReplacement(
-              context,
-              MaterialPageRoute(builder: (context) => const LoginScreen()),
-            );
-          });
         }
       } catch (_) {}
+    }
+
+    if (!loaded) {
+      final user = Supabase.instance.client.auth.currentUser;
+      if (user != null) {
+        final meta = user.userMetadata ?? const <String, dynamic>{};
+        final fullName = (meta['fullName'] ?? meta['full_name'] ?? 'نەخۆشی بەڕێز').toString();
+        final phone = (meta['phone'] ?? '').toString();
+        final age = (meta['birthYear'] ?? meta['birth_year'] ?? meta['age'] ?? '').toString();
+        final hId = (meta['healthId'] ?? '').toString();
+        setState(() {
+          patientFullName = fullName;
+          patientAge = age;
+          patientPhone = phone;
+          healthIdCode = hId;
+        });
+        if (kIsWeb) {
+          html.window.localStorage['renma_active_user'] = jsonEncode({
+            'fullName': fullName,
+            'phone': phone,
+            'age': age,
+            'birthYear': age,
+            'healthId': hId,
+          });
+        }
+        _fetchRealScannableQrCode();
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(builder: (context) => const LoginScreen()),
+          );
+        });
+      }
     }
   }
 
@@ -294,7 +337,7 @@ class _FacebookHomeState extends State<FacebookHome> {
 
     try {
       final qrContent =
-          'ڕێنما هێڵس | RENMA HEALTH\nنەخۆش: $patientFullName\nتەمەن: $patientAge ساڵ\nمۆبایل: $patientPhone\nناسنامەی تەندروستی: $healthIdCode';
+          'ڕێنما هێڵس | RENMA HEALTH\nنەخۆش: $patientFullName\nتەمەن: ${_formatAgeDisplay(patientAge)}\nمۆبایل: $patientPhone\nناسنامەی تەندروستی: $healthIdCode';
       final encoded = Uri.encodeComponent(qrContent);
       final qrApiUrl =
           'https://api.qrserver.com/v1/create-qr-code/?size=300x300&margin=1&data=$encoded';
@@ -472,7 +515,7 @@ class _FacebookHomeState extends State<FacebookHome> {
                                   const Text('ناوی نەخۆش:', style: TextStyle(color: Colors.white60, fontSize: 11)),
                                   Text(patientFullName, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 17)),
                                   const SizedBox(height: 6),
-                                  Text('تەمەن: ${patientAge.isNotEmpty ? "$patientAge ساڵ" : "دیاری نەکراوە"}', style: const TextStyle(color: Colors.white, fontSize: 12)),
+                                  Text('تەمەن: ${patientAge.isNotEmpty ? _formatAgeDisplay(patientAge) : "دیاری نەکراوە"}', style: const TextStyle(color: Colors.white, fontSize: 12)),
                                   Text('مۆبایل: $patientPhone', style: const TextStyle(color: Colors.white70, fontSize: 11)),
                                   const SizedBox(height: 10),
                                   Container(
@@ -748,10 +791,15 @@ class _FacebookHomeState extends State<FacebookHome> {
     );
   }
 
-  void _logout() {
+  Future<void> _logout() async {
     if (kIsWeb) {
       html.window.localStorage.remove('renma_active_user');
+      html.window.localStorage.remove('renma_active_patient');
     }
+    try {
+      await Supabase.instance.client.auth.signOut();
+    } catch (_) {}
+    if (!mounted) return;
     Navigator.pushReplacement(
       context,
       MaterialPageRoute(builder: (context) => const LoginScreen()),
@@ -988,9 +1036,9 @@ class _FacebookHomeState extends State<FacebookHome> {
                                           decoration: BoxDecoration(color: Colors.white12, borderRadius: BorderRadius.circular(6)),
                                           child: Text(
                                             _tr(
-                                              'تەمەن: $patientAge ساڵ',
-                                              'العمر: $patientAge سنة',
-                                              'Age: $patientAge years',
+                                              'تەمەن: ${_formatAgeDisplay(patientAge)}',
+                                              'العمر: ${_formatAgeDisplay(patientAge)}',
+                                              'Age: ${_formatAgeDisplay(patientAge)}',
                                             ),
                                             style: const TextStyle(
                                               color: Colors.white,
@@ -1051,6 +1099,14 @@ class _FacebookHomeState extends State<FacebookHome> {
                         ),
                       ],
                     ),
+                  ),
+
+                  const SizedBox(height: 16),
+
+                  // فیدی ڕیکلامی ڕاستەوخۆ وەک فەیسبووک (وێنە + ڤیدیۆ)
+                  _RenmaFacebookLiveAdsFeed(
+                    userName: patientFullName,
+                    userPhone: patientPhone,
                   ),
 
                   // سڕەی ڕاستەوخۆی ئەمڕۆ (Live Queue from Supabase)
@@ -1541,6 +1597,636 @@ class _FacebookHomeState extends State<FacebookHome> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+// ============================================================================
+// فیدی ڕیکلامی ڕاستەوخۆ وەک فەیسبووک (وێنە + ڤیدیۆ)
+// ============================================================================
+class _RenmaFacebookLiveAdsFeed extends StatefulWidget {
+  const _RenmaFacebookLiveAdsFeed({
+    required this.userName,
+    required this.userPhone,
+  });
+
+  final String userName;
+  final String userPhone;
+
+  @override
+  State<_RenmaFacebookLiveAdsFeed> createState() =>
+      _RenmaFacebookLiveAdsFeedState();
+}
+
+class _RenmaFacebookLiveAdsFeedState extends State<_RenmaFacebookLiveAdsFeed> {
+  static const Color _primaryGreen = Color(0xFF075E54);
+  static const Color _accentGreen = Color(0xFF128C7E);
+  static final Set<String> _registeredVideoViews = <String>{};
+
+  bool _loading = true;
+  List<Map<String, dynamic>> _ads = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAds();
+  }
+
+  Future<void> _loadAds() async {
+    try {
+      final rows = await Supabase.instance.client
+          .from('renma_live_ads')
+          .select()
+          .order('created_at', ascending: false)
+          .limit(25);
+      if (mounted) {
+        setState(() {
+          _ads = List<Map<String, dynamic>>.from(rows);
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Uint8List? _decodeDataUrl(String raw) {
+    try {
+      final idx = raw.indexOf('base64,');
+      final b64 = idx >= 0 ? raw.substring(idx + 7) : raw;
+      return base64Decode(b64);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Widget _buildVideoPlayer(String videoUrl, String uniqueId) {
+    if (!kIsWeb) {
+      return const Center(
+        child: Icon(Icons.play_circle_fill_rounded, size: 48, color: _primaryGreen),
+      );
+    }
+    final viewType = 'renma-ad-video-$uniqueId';
+    if (!_registeredVideoViews.contains(viewType)) {
+      _registeredVideoViews.add(viewType);
+      ui_web.platformViewRegistry.registerViewFactory(viewType, (int _) {
+        final video = html.VideoElement()
+          ..src = videoUrl
+          ..controls = true
+          ..setAttribute('playsinline', 'true')
+          ..style.width = '100%'
+          ..style.height = '100%'
+          ..style.objectFit = 'cover'
+          ..style.backgroundColor = '#000000'
+          ..style.borderRadius = '12px';
+        return video;
+      });
+    }
+    return HtmlElementView(viewType: viewType);
+  }
+
+  Future<Map<String, dynamic>?> _pickMediaFile({required bool isVideo}) async {
+    if (!kIsWeb) return null;
+    final completer = Completer<Map<String, dynamic>?>();
+    final input = html.FileUploadInputElement()
+      ..accept = isVideo ? 'video/*' : 'image/*';
+    input.onChange.listen((_) {
+      final file = input.files?.isNotEmpty == true ? input.files!.first : null;
+      if (file == null) {
+        if (!completer.isCompleted) completer.complete(null);
+        return;
+      }
+      final reader = html.FileReader();
+      reader.onLoadEnd.listen((_) {
+        final result = reader.result;
+        if (result is ByteBuffer) {
+          final bytes = Uint8List.view(result);
+          if (!completer.isCompleted) {
+            completer.complete({
+              'bytes': bytes,
+              'name': file.name,
+              'type': file.type.isNotEmpty
+                  ? file.type
+                  : (isVideo ? 'video/mp4' : 'image/jpeg'),
+              'isVideo': isVideo,
+            });
+          }
+        } else {
+          if (!completer.isCompleted) completer.complete(null);
+        }
+      });
+      reader.readAsArrayBuffer(file);
+    });
+    input.click();
+    return completer.future;
+  }
+
+  Future<void> _openComposerDialog({bool startWithVideo = false}) async {
+    final titleCtrl = TextEditingController();
+    final descCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController(text: widget.userPhone);
+    Map<String, dynamic>? pickedMedia;
+    bool saving = false;
+
+    if (startWithVideo) {
+      pickedMedia = await _pickMediaFile(isVideo: true);
+    }
+
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final hasMedia = pickedMedia != null;
+          final isVideo = pickedMedia?['isVideo'] == true;
+          final Uint8List? mediaBytes =
+              hasMedia ? pickedMedia!['bytes'] as Uint8List : null;
+
+          return Directionality(
+            textDirection: TextDirection.rtl,
+            child: AlertDialog(
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20)),
+              title: const Row(
+                children: [
+                  Icon(Icons.campaign_rounded, color: _primaryGreen, size: 24),
+                  SizedBox(width: 8),
+                  Text(
+                    'بڵاوکردنەوەی ڕیکلام (وێنە یان ڤیدیۆ)',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 15.5,
+                        color: _primaryGreen),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: 460,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: saving
+                                  ? null
+                                  : () async {
+                                      final res =
+                                          await _pickMediaFile(isVideo: false);
+                                      if (res != null) {
+                                        setDialogState(() => pickedMedia = res);
+                                      }
+                                    },
+                              icon: const Icon(Icons.photo_library_rounded,
+                                  color: Colors.green),
+                              label: const Text('هەڵبژاردنی وێنە'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: saving
+                                  ? null
+                                  : () async {
+                                      final res =
+                                          await _pickMediaFile(isVideo: true);
+                                      if (res != null) {
+                                        setDialogState(() => pickedMedia = res);
+                                      }
+                                    },
+                              icon: const Icon(Icons.videocam_rounded,
+                                  color: Colors.redAccent),
+                              label: const Text('هەڵبژاردنی ڤیدیۆ'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (hasMedia) ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          height: 160,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: _accentGreen),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: isVideo
+                              ? Center(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      const Icon(Icons.video_file_rounded,
+                                          size: 46, color: Colors.redAccent),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        'ڤیدیۆ ئامادەیە: ${pickedMedia!['name']}',
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 12.5),
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              : Image.memory(mediaBytes!, fit: BoxFit.cover),
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: titleCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'ناونیشانی ڕیکلام *',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: descCtrl,
+                        maxLines: 3,
+                        decoration: const InputDecoration(
+                          labelText: 'وردەکاری و زانیاری ڕیکلامەکە',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: phoneCtrl,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(
+                          labelText: 'ژمارە مۆبایل بۆ پەیوەندی',
+                          prefixIcon: Icon(Icons.phone_rounded, size: 18),
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: saving ? null : () => Navigator.pop(dialogCtx),
+                  child: const Text('پاشگەزبوونەوە'),
+                ),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: _primaryGreen),
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          final title = titleCtrl.text.trim();
+                          if (title.isEmpty) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('تکایە ناونیشانی ڕیکلام بنووسە'),
+                                backgroundColor: Colors.orange,
+                              ),
+                            );
+                            return;
+                          }
+                          setDialogState(() => saving = true);
+                          try {
+                            final client = Supabase.instance.client;
+                            String mediaUrl = '';
+                            String mediaType = 'text';
+                            String imageDataFallback = '';
+
+                            if (hasMedia && mediaBytes != null) {
+                              mediaType = isVideo ? 'video' : 'image';
+                              final ext = (pickedMedia!['name'] as String)
+                                  .split('.')
+                                  .last
+                                  .toLowerCase();
+                              final safeExt = ext.length <= 5 ? ext : (isVideo ? 'mp4' : 'jpg');
+                              final filePath =
+                                  'ads/${DateTime.now().millisecondsSinceEpoch}.$safeExt';
+
+                              try {
+                                await client.storage
+                                    .from('renma_ads_media')
+                                    .uploadBinary(
+                                      filePath,
+                                      mediaBytes,
+                                      fileOptions: FileOptions(
+                                        contentType:
+                                            pickedMedia!['type'] as String,
+                                        upsert: true,
+                                      ),
+                                    );
+                                mediaUrl = client.storage
+                                    .from('renma_ads_media')
+                                    .getPublicUrl(filePath);
+                              } catch (storageErr) {
+                                if (!isVideo && mediaBytes.length < 1500000) {
+                                  imageDataFallback =
+                                      'data:${pickedMedia!['type']};base64,${base64Encode(mediaBytes)}';
+                                } else {
+                                  throw Exception(
+                                      'تکایە لە Supabase → Storage فۆڵدەری Public بە ناوی renma_ads_media دروست بکە بۆ بڵاوکردنەوەی ڤیدیۆ.\n($storageErr)');
+                                }
+                              }
+                            }
+
+                            final baseRow = <String, dynamic>{
+                              'title': title,
+                              'description': descCtrl.text.trim(),
+                              'image_data': imageDataFallback,
+                              'contact_phone': phoneCtrl.text.trim(),
+                              'author_name': widget.userName,
+                              'author_phone': widget.userPhone,
+                              'created_at':
+                                  DateTime.now().toUtc().toIso8601String(),
+                            };
+
+                            try {
+                              await client.from('renma_live_ads').insert({
+                                ...baseRow,
+                                'media_url': mediaUrl,
+                                'media_type': mediaType,
+                              });
+                            } catch (_) {
+                              await client.from('renma_live_ads').insert(baseRow);
+                            }
+
+                            if (dialogCtx.mounted) Navigator.pop(dialogCtx);
+                            await _loadAds();
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                      'ڕیکلامەکەت بە سەرکەوتوویی بڵاوکرایەوە ✓'),
+                                  backgroundColor: _primaryGreen,
+                                ),
+                              );
+                            }
+                          } catch (e) {
+                            setDialogState(() => saving = false);
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('$e'),
+                                  backgroundColor: Colors.redAccent,
+                                ),
+                              );
+                            }
+                          }
+                        },
+                  icon: saving
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.publish_rounded, size: 18),
+                  label: Text(saving ? 'بڵاودەکرێتەوە...' : 'بڵاوکردنەوەی ڕاستەوخۆ'),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    titleCtrl.dispose();
+    descCtrl.dispose();
+    phoneCtrl.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.grey.shade200),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // سەندوقی دانانی ڕیکلام وەک فەیسبووک
+          InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => _openComposerDialog(startWithVideo: false),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF3F6FA),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.grey.shade300),
+              ),
+              child: Row(
+                children: [
+                  const CircleAvatar(
+                    radius: 18,
+                    backgroundColor: _primaryGreen,
+                    child: Icon(Icons.campaign_rounded,
+                        color: Colors.white, size: 19),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'ڕیکلامێک دابنێ (وێنە یان ڤیدیۆ)، ${widget.userName.isNotEmpty ? widget.userName : "بەڕێز"}...',
+                      style: const TextStyle(
+                        color: Colors.black54,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextButton.icon(
+                  onPressed: () => _openComposerDialog(startWithVideo: false),
+                  icon: const Icon(Icons.photo_library_rounded,
+                      color: Colors.green, size: 20),
+                  label: const Text('وێنە',
+                      style: TextStyle(
+                          fontWeight: FontWeight.bold, color: Colors.black87)),
+                ),
+              ),
+              Container(width: 1, height: 22, color: Colors.grey.shade300),
+              Expanded(
+                child: TextButton.icon(
+                  onPressed: () => _openComposerDialog(startWithVideo: true),
+                  icon: const Icon(Icons.videocam_rounded,
+                      color: Colors.redAccent, size: 20),
+                  label: const Text('ڤیدیۆ',
+                      style: TextStyle(
+                          fontWeight: FontWeight.bold, color: Colors.black87)),
+                ),
+              ),
+            ],
+          ),
+          if (_loading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Center(
+                child: SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ),
+            )
+          else if (_ads.isNotEmpty) ...[
+            const Divider(height: 18),
+            SizedBox(
+              height: 250,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: _ads.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 12),
+                itemBuilder: (_, idx) {
+                  final ad = _ads[idx];
+                  final adId = (ad['id'] ?? idx).toString();
+                  final title = (ad['title'] ?? '').toString();
+                  final desc = (ad['description'] ?? '').toString();
+                  final phone = (ad['contact_phone'] ?? '').toString();
+                  final author = (ad['author_name'] ?? '').toString();
+                  final mediaUrl = (ad['media_url'] ?? '').toString();
+                  final mediaType = (ad['media_type'] ?? '').toString();
+                  final imgData = (ad['image_data'] ?? '').toString();
+                  final isVideo = mediaType == 'video' && mediaUrl.isNotEmpty;
+                  final bytes =
+                      imgData.isNotEmpty ? _decodeDataUrl(imgData) : null;
+                  final isMine = widget.userPhone.isNotEmpty &&
+                      (ad['author_phone'] ?? '').toString() == widget.userPhone;
+
+                  return Container(
+                    width: 280,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: Colors.grey.shade200),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          height: 155,
+                          width: double.infinity,
+                          child: isVideo
+                              ? _buildVideoPlayer(mediaUrl, adId)
+                              : (mediaUrl.isNotEmpty
+                                  ? Image.network(mediaUrl, fit: BoxFit.cover)
+                                  : (bytes != null
+                                      ? Image.memory(bytes, fit: BoxFit.cover)
+                                      : Container(
+                                          color: const Color(0xFFEBF5F4),
+                                          child: const Icon(
+                                            Icons.campaign_rounded,
+                                            size: 42,
+                                            color: _primaryGreen,
+                                          ),
+                                        ))),
+                        ),
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w900,
+                                          fontSize: 13.5,
+                                          color: Color(0xFF060D1A),
+                                        ),
+                                      ),
+                                    ),
+                                    if (isMine)
+                                      InkWell(
+                                        onTap: () async {
+                                          try {
+                                            await Supabase.instance.client
+                                                .from('renma_live_ads')
+                                                .delete()
+                                                .eq('id', ad['id']);
+                                            await _loadAds();
+                                          } catch (_) {}
+                                        },
+                                        child: const Icon(
+                                          Icons.delete_outline_rounded,
+                                          size: 18,
+                                          color: Colors.redAccent,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                if (desc.isNotEmpty)
+                                  Text(
+                                    desc,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        fontSize: 11.5, color: Colors.black54),
+                                  ),
+                                const Spacer(),
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        author,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                            fontSize: 11,
+                                            color: Colors.black45),
+                                      ),
+                                    ),
+                                    if (phone.isNotEmpty)
+                                      Text(
+                                        '📞 $phone',
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.bold,
+                                          color: _primaryGreen,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

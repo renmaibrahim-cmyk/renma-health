@@ -1,325 +1,333 @@
-// ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
-import 'renma_pharmacy_main_bridge_preview.dart';
+// ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use, use_build_context_synchronously
+import 'dart:async';
 import 'dart:convert';
 import 'dart:html' as html;
-import 'dart:math' as math;
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'book_appointment_screen.dart';
-import 'doctor_portal_screen_chat_approval_preview.dart';
-import 'doctor_register_screen.dart';
-import 'facebook_home.dart';
-import 'renma_language.dart';
-import 'renma_dentist_dashboard.dart';
-import 'renma_owner_dashboard.dart';
+import 'login_screen.dart';
+import 'medical_records_screen.dart';
+import 'renma_emergency_family_module.dart';
 
-import 'renma_secretary_portal_chat_preview.dart';
-import 'renma_smart_ads.dart';
+class HomeScreen extends StatelessWidget {
+  const HomeScreen({super.key});
 
-class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  static const Color primaryGreen = Color(0xFF1877F2);
+  static const Color lightGreenBg = Color(0xFFE7F3FF);
+  static const Color navyDark = Color(0xFF060D1A);
 
-  @override
-  State<LoginScreen> createState() => _LoginScreenState();
-}
-
-class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStateMixin {
-  // WhatsApp-inspired green palette
-  static const Color navyDark = Color(0xFF075E54);
-  static const Color doctorBlue = Color(0xFF128C7E);
-  static const Color whatsappBright = Color(0xFF25D366);
-  static const Color greenSurface = Color(0xFFEFF7F3);
-  static const Color greenFieldFill = Color(0xFFF6FBF8);
-  static const Color greenBorder = Color(0xFF9AD3BC);
-  static const Color goldAccent = Color(0xFFD4AF37);
-  late TabController _tabController;
-
-  // فۆرمی نەخۆش + سکیوریتی کۆدی واتسئاپ (OTP)
-  final TextEditingController _patientPhoneCtrl = TextEditingController();
-  final TextEditingController _patientPasswordCtrl = TextEditingController();
-  final TextEditingController _patientNameCtrl = TextEditingController();
-  final TextEditingController _patientAgeCtrl = TextEditingController();
-  final TextEditingController _patientOtpCtrl = TextEditingController();
-  bool _isNewPatientRegister = false;
-  bool _showLegacyPatientPassword = false;
-  bool _patientBusy = false;
-  bool _obscurePatientPass = true;
-  bool _otpSent = false;
-  String _otpPendingPhone = '';
-  int _otpFailedAttempts = 0;
-  DateTime? _otpLockedUntil;
-
-  // زیادکراوەی سکرتێر؛ فۆرمە ڕەسەنەکانی پزیشک و نەخۆش نەگۆڕدراون.
-  bool _secretarySelected = false;
-  bool _secretaryRegister = false;
-  bool _secretaryBusy = false;
-  bool _obscureSecretaryPassword = true;
-  final _secretaryEmailCtrl = TextEditingController();
-  final _secretaryPasswordCtrl = TextEditingController();
-  final _secretaryNameCtrl = TextEditingController();
-  final _secretaryPhoneCtrl = TextEditingController();
-
-  // RENMA pharmacy: same Supabase login, an independent doctor-specialty gate.
-  bool _pharmacySelected = false;
-  bool _pharmacyBusy = false;
-  bool _obscurePharmacyPassword = true;
-  final _pharmacyEmailCtrl = TextEditingController();
-  final _pharmacyPasswordCtrl = TextEditingController();
-
-  // RENMA dentist: same Supabase login, specialty == 'ددان' gate.
-  bool _dentistSelected = false;
-  bool _dentistBusy = false;
-  bool _obscureDentistPassword = true;
-  final _dentistEmailCtrl = TextEditingController();
-  final _dentistPasswordCtrl = TextEditingController();
-
-  // فۆرمی دکتۆر
-  final TextEditingController _doctorIdOrPhoneCtrl = TextEditingController();
-  final TextEditingController _doctorPasswordCtrl = TextEditingController();
-  bool _obscureDoctorPass = true;
-
-  String _tr(String ku, String ar, String en) {
-    final language = RenmaLanguageScope.read(context).language;
-
-    switch (language) {
-      case RenmaAppLanguage.ar:
-        return ar;
-      case RenmaAppLanguage.en:
-        return en;
-      case RenmaAppLanguage.ku:
-        return ku;
+  String _getPatientName() {
+    if (kIsWeb) {
+      try {
+        final raw = html.window.localStorage['renma_active_patient'];
+        if (raw != null && raw.isNotEmpty) {
+          final data = jsonDecode(raw);
+          return data['name'] ?? data['fullName'] ?? 'نەخۆشی بەڕێز';
+        }
+        return html.window.localStorage['renma_patient_name'] ?? 'نەخۆشی بەڕێز';
+      } catch (_) {}
     }
+    return 'نەخۆشی بەڕێز';
   }
 
-  InputDecoration _greenInputDecoration({
-    required String labelText,
-    IconData? prefixIcon,
-    Widget? suffixIcon,
-  }) {
-    return InputDecoration(
-      labelText: labelText,
-      labelStyle: const TextStyle(
-        color: navyDark,
-        fontWeight: FontWeight.w700,
-      ),
-      filled: true,
-      fillColor: greenFieldFill,
-      prefixIcon: prefixIcon == null
-          ? null
-          : Icon(prefixIcon, color: doctorBlue),
-      suffixIcon: suffixIcon,
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: greenBorder, width: 1.5),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: navyDark, width: 2),
-      ),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-      ),
+  String _getPatientPhone() {
+    if (kIsWeb) {
+      try {
+        final raw = html.window.localStorage['renma_active_patient'];
+        if (raw != null && raw.isNotEmpty) {
+          final data = jsonDecode(raw);
+          return data['phone'] ?? '';
+        }
+        return html.window.localStorage['renma_patient_phone'] ?? '';
+      } catch (_) {}
+    }
+    return '';
+  }
+
+  String _getPatientBirthYear() {
+    if (kIsWeb) {
+      try {
+        final raw = html.window.localStorage['renma_active_patient'];
+        if (raw != null && raw.isNotEmpty) {
+          final data = jsonDecode(raw);
+          final b = (data['birthYear'] ?? data['birth_year'] ?? data['age'] ?? '').toString().trim();
+          if (b.isNotEmpty) return b;
+        }
+        return (html.window.localStorage['renma_patient_birth_year'] ?? '').trim();
+      } catch (_) {}
+    }
+    return '';
+  }
+
+  String _formatAgeAndBirthYear(String raw) {
+    final clean = raw.replaceAll(RegExp(r'[^0-9]'), '');
+    final numVal = int.tryParse(clean);
+    if (numVal == null || numVal <= 0) return '';
+    final currentYear = DateTime.now().year;
+    if (numVal >= 1900 && numVal <= currentYear) {
+      final age = currentYear - numVal;
+      return 'تەمەن: $age ساڵ  •  موالید: $numVal';
+    }
+    if (numVal >= 1 && numVal <= 120) {
+      final birthYear = currentYear - numVal;
+      return 'تەمەن: $numVal ساڵ  •  موالید: $birthYear';
+    }
+    return '';
+  }
+
+  void _logout(BuildContext context) {
+    if (kIsWeb) {
+      html.window.localStorage.remove('renma_active_patient');
+    }
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (context) => const LoginScreen()),
     );
   }
 
-  Future<void> _showLanguagePicker() async {
-    final controller = RenmaLanguageScope.read(context);
+  @override
+  Widget build(BuildContext context) {
+    final patientName = _getPatientName();
+    final patientPhone = _getPatientPhone();
+    final patientAgeText = _formatAgeAndBirthYear(_getPatientBirthYear());
 
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) {
-        return AnimatedBuilder(
-          animation: controller,
-          builder: (context, _) {
-            return Directionality(
-              textDirection: controller.textDirection,
-              child: AlertDialog(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(22),
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF0F2F5),
+        appBar: AppBar(
+          backgroundColor: Colors.white,
+          elevation: 0.5,
+          title: const Row(
+            children: [
+              Icon(Icons.health_and_safety_rounded, color: primaryGreen, size: 24),
+              SizedBox(width: 8),
+              Text(
+                'ڕێنما هێڵس | RENMA HEALTH',
+                style: TextStyle(
+                  color: primaryGreen,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
                 ),
-                titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
-                contentPadding: const EdgeInsets.fromLTRB(16, 8, 16, 18),
-                title: Row(
-                  children: [
-                    const Icon(
-                      Icons.public_rounded,
-                      color: doctorBlue,
-                      size: 30,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        _tr(
-                          'هەڵبژاردنی زمان',
-                          'اختيار اللغة',
-                          'Choose language',
+              ),
+            ],
+          ),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.logout_rounded, color: Colors.redAccent),
+              tooltip: 'دەرچوون',
+              onPressed: () => _logout(context),
+            ),
+          ],
+        ),
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          child: Center(
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 680),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // ١. کارتی بەخێرهاتنی نەخۆش
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [primaryGreen, Color(0xFF145DBF)],
+                          begin: Alignment.topRight,
+                          end: Alignment.bottomLeft,
                         ),
-                        style: const TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
-                          color: navyDark,
-                          fontFamilyFallback: [
-                            'Noto Sans Arabic',
-                            'Tahoma',
-                            'Arial',
-                          ],
-                        ),
+                        borderRadius: BorderRadius.circular(20),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x1A1877F2),
+                            blurRadius: 10,
+                            offset: Offset(0, 4),
+                          ),
+                        ],
                       ),
-                    ),
-                  ],
-                ),
-                content: SizedBox(
-                  width: 360,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: RenmaAppLanguage.values.map((language) {
-                      final selected = controller.language == language;
-
-                      return Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: () async {
-                            await controller.setLanguage(language);
-                            if (dialogContext.mounted) {
-                              Navigator.of(dialogContext).pop();
-                            }
-                          },
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 180),
-                            width: double.infinity,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 13,
-                            ),
-                            decoration: BoxDecoration(
-                              color: selected
-                                  ? doctorBlue.withValues(alpha: 0.11)
-                                  : greenFieldFill,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: selected
-                                    ? doctorBlue
-                                    : greenBorder,
-                                width: selected ? 1.8 : 1,
-                              ),
-                            ),
-                            child: Row(
+                      child: Row(
+                        children: [
+                          const CircleAvatar(
+                            radius: 28,
+                            backgroundColor: Colors.white24,
+                            child: Icon(Icons.person_rounded, color: Colors.white, size: 30),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Container(
-                                  width: 48,
-                                  height: 40,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: selected
-                                        ? doctorBlue
-                                        : Colors.white,
-                                    borderRadius: BorderRadius.circular(10),
+                                Text(
+                                  'بەخێربێیت، $patientName',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.bold,
                                   ),
-                                  child: Text(
-                                    language.shortLabel,
-                                    style: TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w900,
-                                      color: selected
-                                          ? Colors.white
-                                          : navyDark,
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  patientPhone.isNotEmpty ? 'مۆبایل: $patientPhone' : 'سیستەمی تەندروستی زیرەک',
+                                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                                ),
+                                if (patientAgeText.isNotEmpty) ...[
+                                  const SizedBox(height: 5),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withOpacity(0.18),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      '🎂 $patientAgeText',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold,
+                                      ),
                                     ),
                                   ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Text(
-                                    language.displayName,
-                                    style: TextStyle(
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.w800,
-                                      color: selected
-                                          ? doctorBlue
-                                          : navyDark,
-                                      fontFamilyFallback: const [
-                                        'Noto Sans Arabic',
-                                        'Tahoma',
-                                        'Arial',
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                Icon(
-                                  selected
-                                      ? Icons.check_circle_rounded
-                                      : Icons.radio_button_unchecked_rounded,
-                                  color: selected
-                                      ? doctorBlue
-                                      : Colors.black38,
-                                  size: 24,
-                                ),
+                                ],
                               ],
                             ),
                           ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  // ٢. گەڕانی خێرا بە دوای دکتۆردا (ئاسان و ڕاستەوخۆ)
+                  const QuickDoctorSearchSection(),
+
+                  const SizedBox(height: 12),
+
+                  // ٣. بەشی ڕیکلامی ڕاستەوخۆ (هەر کەس ئەکاونتی هەبێت دەتوانێت دایبنێت و بیبینێت)
+                  LiveAdsFrontSection(
+                    userName: patientName,
+                    userPhone: patientPhone,
+                  ),
+
+                  const SizedBox(height: 8),
+
+                  // ٤. کارتی سڕەی ڕاستەوخۆ (Live Queue Tracker — Supabase + Local)
+                  const PatientLiveQueueBanner(),
+
+                  const SizedBox(height: 14),
+
+                  // ٥. بەشی خزمەتگوزارییە سەرەکییەکان
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 16),
+                    child: Text(
+                      'خزمەتگوزارییەکان:',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                        color: navyDark,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Column(
+                      children: [
+                        _buildDashboardCard(
+                          context: context,
+                          icon: Icons.calendar_month_rounded,
+                          iconColor: const Color(0xFF0077B6),
+                          bgColor: const Color(0xFFE8F4F8),
+                          title: 'نۆرەگرتن لای پزیشک',
+                          subtitle: 'دیاریکردنی دکتۆر و گرتنی سڕە لە نۆرینگە',
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) => const BookAppointmentScreen(),
+                              ),
+                            );
+                          },
                         ),
-                      );
-                    }).toList(),
+                        const SizedBox(height: 12),
+                        _buildDashboardCard(
+                          context: context,
+                          icon: Icons.biotech_rounded,
+                          iconColor: primaryGreen,
+                          bgColor: lightGreenBg,
+                          title: 'پشکنین و ڕاپۆرتە پزیشکییەکان',
+                          subtitle: 'فەحسەکانت، ڕاپۆرتی پزیشک و هۆشداریی هەستیارییەکان',
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) => MedicalRecordsScreen(
+                                  patientPhone: patientPhone,
+                                  patientName: patientName,
+                                  isDoctorUnlocked: false,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        _buildDashboardCard(
+                          context: context,
+                          icon: Icons.emergency_rounded,
+                          iconColor: const Color(0xFFC81E1E),
+                          bgColor: const Color(0xFFFEE2E2),
+                          title: 'پەساپۆرتی فریاگوزاریی ژیان (QR)',
+                          subtitle: 'جۆری خوێن، هەستیاری و پەیوەندیی خێرا بۆ شاشەی داخراوی مۆبایل',
+                          badgeText: 'نوێ',
+                          badgeColor: const Color(0xFFC81E1E),
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) => RenmaEmergencyPassportScreen(
+                                  patientName: patientName,
+                                  patientPhone: patientPhone,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        _buildDashboardCard(
+                          context: context,
+                          icon: Icons.family_restroom_rounded,
+                          iconColor: const Color(0xFF071F73),
+                          bgColor: const Color(0xFFE8F0FE),
+                          title: 'چاودێریی تەندروستیی خێزان',
+                          subtitle: 'پرۆفایل، کارتی QR و نۆرەگرتن بۆ دایک، باوک و منداڵەکانت',
+                          badgeText: 'نوێ',
+                          badgeColor: const Color(0xFF0E52D9),
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) => RenmaFamilyGuardianScreen(
+                                  guardianName: patientName,
+                                  guardianPhone: patientPhone,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
                   ),
-                ),
+
+                  const SizedBox(height: 24),
+                ],
               ),
-            );
-          },
-        );
-      },
-    );
-
-    if (mounted) {
-      setState(() {});
-    }
-  }
-
-  Widget _buildLanguageButton() {
-    final controller = RenmaLanguageScope.watch(context);
-
-    return Tooltip(
-      message: _tr('زمان', 'اللغة', 'Language'),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: _showLanguagePicker,
-          borderRadius: BorderRadius.circular(14),
-          child: Container(
-            height: 48,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.16),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: Colors.white.withValues(alpha: 0.38),
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Icons.public_rounded,
-                  color: Colors.white,
-                  size: 27,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  controller.shortLabel,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 17,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: 0.5,
-                    fontFamilyFallback: [
-                      'Noto Sans Arabic',
-                      'Tahoma',
-                      'Arial',
-                    ],
-                  ),
-                ),
-              ],
             ),
           ),
         ),
@@ -327,203 +335,466 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
     );
   }
 
-  void _handleTabChange() {
-    if (mounted) setState(() {});
+  Widget _buildDashboardCard({
+    required BuildContext context,
+    required IconData icon,
+    required Color iconColor,
+    required Color bgColor,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+    String? badgeText,
+    Color? badgeColor,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x06000000),
+            blurRadius: 8,
+            offset: Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Container(
+                  width: 50,
+                  height: 50,
+                  decoration: BoxDecoration(
+                    color: bgColor,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Icon(icon, color: iconColor, size: 26),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              title,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold,
+                                color: navyDark,
+                              ),
+                            ),
+                          ),
+                          if (badgeText != null) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: badgeColor ?? primaryGreen,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                badgeText,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        subtitle,
+                        style: const TextStyle(fontSize: 12, color: Colors.black54),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.arrow_back_ios_new_rounded, size: 16, color: Colors.black38),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
+}
+
+// ==========================================
+// گەڕانی خێرا بە دوای دکتۆردا لە پێشەوەی شاشە
+// ==========================================
+class QuickDoctorSearchSection extends StatefulWidget {
+  const QuickDoctorSearchSection({super.key});
+
+  @override
+  State<QuickDoctorSearchSection> createState() =>
+      _QuickDoctorSearchSectionState();
+}
+
+class _QuickDoctorSearchSectionState extends State<QuickDoctorSearchSection> {
+  static const Color _primary = Color(0xFF1877F2);
+  final TextEditingController _searchCtrl = TextEditingController();
+  bool _searching = false;
+  List<Map<String, dynamic>> _results = [];
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _runSearch(String query) async {
+    final q = query.trim();
+    if (q.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _results = [];
+          _searching = false;
+        });
+      }
+      return;
+    }
+
+    setState(() => _searching = true);
+    try {
+      final rows = await Supabase.instance.client
+          .from('doctors')
+          .select('id, name, specialty, city, clinic_name, phone')
+          .or('name.ilike.%$q%,specialty.ilike.%$q%,city.ilike.%$q%,clinic_name.ilike.%$q%')
+          .limit(6);
+      if (mounted) {
+        setState(() {
+          _results = List<Map<String, dynamic>>.from(rows);
+          _searching = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _searching = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFFDCE6F3), width: 1.2),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x08000000),
+              blurRadius: 8,
+              offset: Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.person_search_rounded, color: _primary, size: 20),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'گەڕانی خێرا بە دوای دکتۆردا',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 14,
+                      color: Color(0xFF060D1A),
+                    ),
+                  ),
+                ),
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: _primary,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const BookAppointmentScreen(),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.list_alt_rounded, size: 16),
+                  label: const Text(
+                    'هەموو دکتۆرەکان',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _searchCtrl,
+              onChanged: _runSearch,
+              decoration: InputDecoration(
+                hintText: 'ناوی دکتۆر، پسپۆڕی (ددان، چاو...) یان شار بنووسە...',
+                hintStyle: const TextStyle(fontSize: 12.5, color: Colors.black45),
+                prefixIcon: const Icon(Icons.search_rounded, color: _primary),
+                suffixIcon: _searchCtrl.text.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        onPressed: () {
+                          _searchCtrl.clear();
+                          _runSearch('');
+                        },
+                      )
+                    : null,
+                filled: true,
+                fillColor: const Color(0xFFF6F9FC),
+                isDense: true,
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: const BorderSide(color: _primary, width: 1.5),
+                ),
+              ),
+            ),
+            if (_searching)
+              const Padding(
+                padding: EdgeInsets.only(top: 10),
+                child: Center(
+                  child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+              )
+            else if (_results.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              ..._results.map((doc) {
+                final name = (doc['name'] ?? 'پزیشک').toString();
+                final spec = (doc['specialty'] ?? '').toString();
+                final city = (doc['city'] ?? '').toString();
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: ListTile(
+                    dense: true,
+                    leading: const CircleAvatar(
+                      radius: 18,
+                      backgroundColor: Color(0xFFE7F3FF),
+                      child: Icon(Icons.medical_services_rounded,
+                          color: _primary, size: 18),
+                    ),
+                    title: Text(
+                      name,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.bold, fontSize: 13.5),
+                    ),
+                    subtitle: Text(
+                      [if (spec.isNotEmpty) spec, if (city.isNotEmpty) city]
+                          .join(' • '),
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    trailing: FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _primary,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        minimumSize: Size.zero,
+                      ),
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const BookAppointmentScreen(),
+                          ),
+                        );
+                      },
+                      child: const Text('نۆرەگرتن',
+                          style: TextStyle(fontSize: 11.5)),
+                    ),
+                  ),
+                );
+              }),
+            ] else if (_searchCtrl.text.trim().isNotEmpty) ...[
+              const Padding(
+                padding: EdgeInsets.only(top: 10),
+                child: Text(
+                  'هیچ دکتۆرێک بەم ناوە نەدۆزرایەوە.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: Colors.black54),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ==========================================
+// بەشی ڕیکلامی ڕاستەوخۆ لە پێشەوەی شاشە (Live Ads)
+// ==========================================
+class LiveAdsFrontSection extends StatefulWidget {
+  const LiveAdsFrontSection({
+    super.key,
+    required this.userName,
+    required this.userPhone,
+  });
+
+  final String userName;
+  final String userPhone;
+
+  @override
+  State<LiveAdsFrontSection> createState() => _LiveAdsFrontSectionState();
+}
+
+class _LiveAdsFrontSectionState extends State<LiveAdsFrontSection> {
+  static const Color _primary = Color(0xFF1877F2);
+  bool _loading = true;
+  List<Map<String, dynamic>> _ads = [];
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
-    _tabController.addListener(_handleTabChange);
+    _loadAds();
   }
 
-  @override
-  void dispose() {
-    _tabController.removeListener(_handleTabChange);
-    _tabController.dispose();
-    _patientPhoneCtrl.dispose();
-    _patientPasswordCtrl.dispose();
-    _patientNameCtrl.dispose();
-    _patientAgeCtrl.dispose();
-    _patientOtpCtrl.dispose();
-    _doctorIdOrPhoneCtrl.dispose();
-    _doctorPasswordCtrl.dispose();
-    _secretaryEmailCtrl.dispose();
-    _secretaryPasswordCtrl.dispose();
-    _secretaryNameCtrl.dispose();
-    _secretaryPhoneCtrl.dispose();
-    _pharmacyEmailCtrl.dispose();
-    _pharmacyPasswordCtrl.dispose();
-    _dentistEmailCtrl.dispose();
-    _dentistPasswordCtrl.dispose();
-    super.dispose();
-  }
-
-  String _normalizePhone(String phone) {
-    var clean = phone.trim();
-    const eastern = '٠١٢٣٤٥٦٧٨٩';
-    const persian = '۰۱۲۳۴۵۶۷۸۹';
-    for (var i = 0; i < 10; i++) {
-      clean = clean.replaceAll(eastern[i], '$i').replaceAll(persian[i], '$i');
-    }
-    return clean.replaceAll(RegExp(r'[^0-9]'), '');
-  }
-
-  String _patientAuthEmail(String phone) {
-    final normalized = _normalizePhone(phone);
-    return '$normalized@patient.renma.app';
-  }
-
-  String _instantPatientPassword(String normalizedPhone) {
-    return 'RNM-PHONE-$normalizedPhone-964';
-  }
-
-  Future<void> _cacheActivePatient(User user) async {
-    final meta = user.userMetadata ?? const <String, dynamic>{};
-    final fullName =
-        (meta['fullName'] ?? meta['full_name'] ?? 'نەخۆشی بەڕێز').toString();
-    final phone = (meta['phone'] ?? '').toString();
-    final birthYear = (meta['birthYear'] ?? meta['birth_year'] ?? meta['age'] ?? '').toString();
-    final healthId = (meta['healthId'] ?? '').toString();
-    final patientData = <String, dynamic>{
-      'name': fullName,
-      'fullName': fullName,
-      'phone': phone,
-      'age': birthYear,
-      'birthYear': birthYear,
-      'birth_year': birthYear,
-      'healthId': healthId,
-    };
-
-    if (kIsWeb) {
-      final encoded = jsonEncode(patientData);
-      html.window.localStorage['renma_active_user'] = encoded;
-      html.window.localStorage['renma_active_patient'] = encoded;
-      html.window.localStorage['renma_patient_name'] = fullName;
-      html.window.localStorage['renma_patient_phone'] = phone;
-      html.window.localStorage['renma_patient_birth_year'] = birthYear;
-    }
-  }
-
-  void _openPatientHomeAndBookDoctor({bool openBookingDirectly = true}) {
-    if (!mounted) return;
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(builder: (_) => const FacebookHome()),
-    );
-    if (openBookingDirectly) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => const BookAppointmentScreen()),
-      );
-    }
-  }
-
-  // --- دروستکردنی وێنەی کارتی کۆد و داگرتنی ڕاستەوخۆ بۆ گەلەری مۆبایل ---
-  void _downloadCodeCardImage({
-    required String name,
-    required String phone,
-    required String birthYear,
-    required String code,
-  }) {
-    if (!kIsWeb) return;
+  Future<void> _loadAds() async {
     try {
-      final canvas = html.CanvasElement(width: 900, height: 560);
-      final ctx = canvas.context2D;
-
-      // Background
-      ctx.fillStyle = '#F0FDF4';
-      ctx.fillRect(0, 0, 900, 560);
-
-      // Top Header Banner
-      ctx.fillStyle = '#075E54';
-      ctx.fillRect(0, 0, 900, 125);
-
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = 'bold 34px Tahoma, Arial, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('RENMA HEALTH  |  ڕێنما هێڵس', 450, 62);
-
-      ctx.fillStyle = '#D1FAE5';
-      ctx.font = 'bold 22px Tahoma, Arial, sans-serif';
-      ctx.fillText('کارتی کۆدی چوونەژوورەوەی نەخۆش', 450, 102);
-
-      // Patient Info
-      ctx.fillStyle = '#0F172A';
-      ctx.font = 'bold 26px Tahoma, Arial, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('ناو: $name   •   موالید: $birthYear', 450, 185);
-      ctx.fillText('مۆبایل: $phone', 450, 228);
-
-      // Big Code Box
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(110, 265, 680, 155);
-      ctx.strokeStyle = '#075E54';
-      ctx.lineWidth = 5;
-      ctx.strokeRect(110, 265, 680, 155);
-
-      ctx.fillStyle = '#128C7E';
-      ctx.font = 'bold 22px Tahoma, Arial, sans-serif';
-      ctx.fillText('کۆدی چوونەژوورەوەت (وشەی نهێنی):', 450, 308);
-
-      ctx.fillStyle = '#075E54';
-      ctx.font = 'bold 58px monospace';
-      ctx.fillText(code, 450, 385);
-
-      // Bottom Warning
-      ctx.fillStyle = '#B91C1C';
-      ctx.font = 'bold 22px Tahoma, Arial, sans-serif';
-      ctx.fillText('تکایە ئەم وێنەیە بپارێزە؛ هەموو جارێک بەم کۆدە دەچیتە ژوورەوە', 450, 485);
-
-      ctx.fillStyle = '#475569';
-      ctx.font = '18px Tahoma, Arial, sans-serif';
-      ctx.fillText('Keep this image safe in your gallery to sign in anytime', 450, 522);
-
-      final dataUrl = canvas.toDataUrl('image/png');
-      html.AnchorElement(href: dataUrl)
-        ..setAttribute('download', 'RENMA_CODE_$phone.png')
-        ..click();
-    } catch (_) {}
+      final rows = await Supabase.instance.client
+          .from('renma_live_ads')
+          .select()
+          .order('created_at', ascending: false)
+          .limit(20);
+      if (mounted) {
+        setState(() {
+          _ads = List<Map<String, dynamic>>.from(rows);
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
-  // --- پەنجەرەی ناچاری: نەخۆش ناتوانێت کار بکات تا کۆدەکەی خەزن نەکات ---
-  Future<void> _showMandatorySaveCodeDialog({
-    required String name,
-    required String phone,
-    required String birthYear,
-    required String generatedCode,
-    required VoidCallback onProceed,
-  }) async {
-    bool codeSaved = false;
+  Uint8List? _decodeDataUrl(String raw) {
+    try {
+      final idx = raw.indexOf('base64,');
+      final b64 = idx >= 0 ? raw.substring(idx + 7) : raw;
+      return base64Decode(b64);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<String?> _pickAdImage() async {
+    if (!kIsWeb) return null;
+    final completer = Completer<String?>();
+    final input = html.FileUploadInputElement()..accept = 'image/*';
+    input.onChange.listen((_) {
+      final file = input.files?.isNotEmpty == true ? input.files!.first : null;
+      if (file == null) {
+        if (!completer.isCompleted) completer.complete(null);
+        return;
+      }
+      final reader = html.FileReader();
+      reader.onLoadEnd.listen((_) {
+        final rawResult = reader.result?.toString();
+        if (rawResult == null || rawResult.isEmpty) {
+          if (!completer.isCompleted) completer.complete(null);
+          return;
+        }
+        final img = html.ImageElement();
+        img.onLoad.listen((_) {
+          try {
+            const maxDim = 1080;
+            int w = img.naturalWidth;
+            int h = img.naturalHeight;
+            if (w > maxDim || h > maxDim) {
+              if (w >= h) {
+                h = (h * maxDim / w).round();
+                w = maxDim;
+              } else {
+                w = (w * maxDim / h).round();
+                h = maxDim;
+              }
+            }
+            final canvas = html.CanvasElement(width: w, height: h);
+            canvas.context2D.drawImageScaled(img, 0, 0, w, h);
+            final compressed = canvas.toDataUrl('image/jpeg', 0.82);
+            if (!completer.isCompleted) completer.complete(compressed);
+          } catch (_) {
+            if (!completer.isCompleted) completer.complete(rawResult);
+          }
+        });
+        img.onError.listen((_) {
+          if (!completer.isCompleted) completer.complete(rawResult);
+        });
+        img.src = rawResult;
+      });
+      reader.readAsDataUrl(file);
+    });
+    input.click();
+    return completer.future;
+  }
+
+  Future<void> _openCreateAdDialog() async {
+    final titleCtrl = TextEditingController();
+    final descCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController(text: widget.userPhone);
+    String? imageDataUrl;
+    bool saving = false;
 
     await showDialog<void>(
       context: context,
-      barrierDismissible: false,
-      builder: (dialogCtx) => PopScope(
-        canPop: false,
-        child: StatefulBuilder(
-          builder: (ctx, setDialogState) => Directionality(
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final previewBytes =
+              imageDataUrl != null ? _decodeDataUrl(imageDataUrl!) : null;
+          return Directionality(
             textDirection: TextDirection.rtl,
             child: AlertDialog(
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(24),
-                side: const BorderSide(color: navyDark, width: 2),
-              ),
+                  borderRadius: BorderRadius.circular(20)),
               title: const Row(
                 children: [
-                  Icon(Icons.warning_amber_rounded,
-                      color: Color(0xFFD97706), size: 32),
+                  Icon(Icons.campaign_rounded, color: _primary, size: 24),
                   SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'ئاگاداری گرنگ! کۆدەکەت خەزن بکە',
-                      style: TextStyle(
+                  Text(
+                    'دانانی ڕیکلامی ڕاستەوخۆ',
+                    style: TextStyle(
                         fontWeight: FontWeight.w900,
-                        fontSize: 18,
-                        color: navyDark,
-                      ),
-                    ),
+                        fontSize: 16,
+                        color: _primary),
                   ),
                 ],
               ),
@@ -534,1562 +805,726 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Text(
-                        'تکایە ئەم کۆدە لە ناو مۆبایلەکەت خەزن بکە بۆ ئەوەی هەموو جارێک بەم کۆدە بچیتە ناو ئەکاونتی خۆت:',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.black87,
-                          height: 1.5,
+                      InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () async {
+                          final picked = await _pickAdImage();
+                          if (picked != null) {
+                            setDialogState(() => imageDataUrl = picked);
+                          }
+                        },
+                        child: Container(
+                          height: 150,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                                color: _primary.withOpacity(0.4), width: 1.3),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: previewBytes != null
+                              ? Image.memory(previewBytes, fit: BoxFit.cover)
+                              : const Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(Icons.add_photo_alternate_rounded,
+                                        size: 36, color: _primary),
+                                    SizedBox(height: 6),
+                                    Text(
+                                      'کلیک بکە بۆ هەڵبژاردنی وێنەی ڕیکلام',
+                                      style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.bold,
+                                          color: _primary),
+                                    ),
+                                  ],
+                                ),
                         ),
                       ),
-                      const SizedBox(height: 16),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            vertical: 20, horizontal: 14),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFECFDF5),
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(color: navyDark, width: 2.2),
-                        ),
-                        child: Column(
-                          children: [
-                            Text(
-                              '$name  •  موالید: $birthYear',
-                              style: const TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w800,
-                                color: doctorBlue,
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            SelectableText(
-                              generatedCode,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                fontSize: 32,
-                                fontWeight: FontWeight.w900,
-                                color: navyDark,
-                                letterSpacing: 2.5,
-                              ),
-                            ),
-                          ],
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: titleCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'ناونیشانی ڕیکلام *',
+                          border: OutlineInputBorder(),
+                          isDense: true,
                         ),
                       ),
-                      const SizedBox(height: 16),
-                      SizedBox(
-                        height: 52,
-                        child: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: codeSaved
-                                ? const Color(0xFF16A34A)
-                                : const Color(0xFFD97706),
-                            foregroundColor: Colors.white,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                          ),
-                          onPressed: () {
-                            _downloadCodeCardImage(
-                              name: name,
-                              phone: phone,
-                              birthYear: birthYear,
-                              code: generatedCode,
-                            );
-                            Clipboard.setData(
-                                ClipboardData(text: generatedCode));
-                            setDialogState(() => codeSaved = true);
-                            _showSnack(
-                              'وێنەی کۆدەکەت خەزن کرا لە گەلەری مۆبایل و کۆپیکرا ✓',
-                              const Color(0xFF16A34A),
-                            );
-                          },
-                          icon: Icon(
-                            codeSaved
-                                ? Icons.check_circle_rounded
-                                : Icons.download_rounded,
-                            size: 24,
-                          ),
-                          label: Text(
-                            codeSaved
-                                ? 'کۆدەکە خەزن کرا لە گەلەری ✓'
-                                : 'خەزنکردنی کۆدەکە لە گەلەری مۆبایل',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w900,
-                              fontSize: 15,
-                            ),
-                          ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: descCtrl,
+                        maxLines: 3,
+                        decoration: const InputDecoration(
+                          labelText: 'وردەکاری ڕیکلامەکە',
+                          border: OutlineInputBorder(),
+                          isDense: true,
                         ),
                       ),
-                      if (!codeSaved) ...[
-                        const SizedBox(height: 10),
-                        const Text(
-                          '⚠️ ناتوانیت بچیتە ژوورەوە تا دوگمەی خەزنکردنی سەرەوە دانەگریت.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.redAccent,
-                          ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: phoneCtrl,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(
+                          labelText: 'ژمارە مۆبایل بۆ پەیوەندی',
+                          prefixIcon: Icon(Icons.phone_rounded, size: 18),
+                          border: OutlineInputBorder(),
+                          isDense: true,
                         ),
-                      ],
+                      ),
                     ],
                   ),
                 ),
               ),
               actions: [
-                SizedBox(
-                  width: double.infinity,
-                  height: 48,
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: navyDark,
-                      foregroundColor: Colors.white,
-                      disabledBackgroundColor: Colors.grey.shade300,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                    onPressed: codeSaved
-                        ? () {
-                            Navigator.pop(dialogCtx);
-                            onProceed();
+                TextButton(
+                  onPressed: saving ? null : () => Navigator.pop(dialogCtx),
+                  child: const Text('پاشگەزبوونەوە'),
+                ),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: _primary),
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          final title = titleCtrl.text.trim();
+                          if (title.isEmpty) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('تکایە ناونیشانی ڕیکلام بنووسە'),
+                                backgroundColor: Colors.orange,
+                              ),
+                            );
+                            return;
                           }
-                        : null,
-                    icon: const Icon(Icons.login_rounded),
-                    label: const Text(
-                      'چوونەژوورەوە بۆ ناو ئەکاونت',
-                      style:
-                          TextStyle(fontWeight: FontWeight.w900, fontSize: 15),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  // --- چوونەژوورەوە و دروستکردنی هەژماری نەخۆش (بێبەرامبەر بە کۆدی تایبەت) ---
-  Future<void> _submitPatient() async {
-    if (_patientBusy) return;
-    final phone = _patientPhoneCtrl.text.trim();
-    final normalizedPhone = _normalizePhone(phone);
-
-    if (normalizedPhone.length < 7) {
-      _showSnack(
-        _tr('تکایە ژمارەی مۆبایلێکی دروست بنووسە', 'يرجى إدخال رقم هاتف صحيح',
-            'Please enter a valid mobile number'),
-        Colors.orange,
-      );
-      return;
-    }
-
-    final authEmail = _patientAuthEmail(normalizedPhone);
-    setState(() => _patientBusy = true);
-
-    try {
-      final client = Supabase.instance.client;
-
-      // ١) ئەکاونتی نوێ: مۆبایل + ناو + موالید ناچارین -> دروستکردنی کۆد و خەزنکردنی ناچاری
-      if (_isNewPatientRegister) {
-        final typedName = _patientNameCtrl.text.trim();
-        final typedBirthYear = _normalizePhone(_patientAgeCtrl.text);
-
-        if (typedName.length < 2) {
-          _showSnack(
-            _tr('تکایە ناوی تەواوی نەخۆش بنووسە', 'يرجى إدخال اسم المريض الكامل',
-                'Please enter patient full name'),
-            Colors.orange,
-          );
-          return;
-        }
-        if (typedBirthYear.isEmpty) {
-          _showSnack(
-            _tr('تکایە موالید (ساڵی لەدایکبوون) بنووسە',
-                'يرجى إدخال سنة الميلاد', 'Please enter birth year'),
-            Colors.orange,
-          );
-          return;
-        }
-
-        final doctorWithPhone = await client
-            .from('doctors')
-            .select('id')
-            .eq('phone', phone)
-            .maybeSingle();
-
-        if (doctorWithPhone != null) {
-          _showSnack(
-            'ئەم ژمارە مۆبایلە بۆ پزیشک تۆمارکراوە! ناتوانیت وەک نەخۆش بەکاری بهێنیت.',
-            Colors.redAccent,
-          );
-          return;
-        }
-
-        final randNum = (100000 + math.Random.secure().nextInt(900000)).toString();
-        final generatedCode = 'RNM-$randNum';
-
-        try {
-          final signUpRes = await client.auth.signUp(
-            email: authEmail,
-            password: generatedCode,
-            data: {
-              'fullName': typedName,
-              'full_name': typedName,
-              'phone': phone,
-              'age': typedBirthYear,
-              'birthYear': typedBirthYear,
-              'healthId': generatedCode,
-              'role': 'patient',
-            },
-          );
-          final newUser = signUpRes.user;
-          if (newUser == null) {
-            throw Exception('دروستکردنی هەژمار سەرکەوتوو نەبوو.');
-          }
-
-          try {
-            await client.from('profiles').upsert(
-              {
-                'id': newUser.id,
-                'full_name': typedName,
-                'phone': phone,
-                'birth_year': typedBirthYear,
-                'role': 'patient',
-                'email': authEmail,
-              },
-              onConflict: 'id',
-            );
-          } catch (_) {
-            await client.from('profiles').upsert(
-              {
-                'id': newUser.id,
-                'full_name': typedName,
-                'phone': phone,
-                'role': 'patient',
-                'email': authEmail,
-              },
-              onConflict: 'id',
-            );
-          }
-
-          await _cacheActivePatient(newUser);
-          if (mounted) setState(() => _patientBusy = false);
-
-          // پەنجەرەی ناچاری خەزنکردنی کۆد لە گەلەری
-          await _showMandatorySaveCodeDialog(
-            name: typedName,
-            phone: phone,
-            birthYear: typedBirthYear,
-            generatedCode: generatedCode,
-            onProceed: () =>
-                _openPatientHomeAndBookDoctor(openBookingDirectly: true),
-          );
-          return;
-        } on AuthException catch (e) {
-          final alreadyExists = e.code == 'user_already_exists' ||
-              e.message.toLowerCase().contains('already registered');
-          if (alreadyExists) {
-            if (mounted) {
-              setState(() => _isNewPatientRegister = false);
-            }
-            _showSnack(
-              _tr(
-                'ئەم ژمارە مۆبایلە پێشتر تۆمارکراوە! تکایە لە بەشی «چوونەژوورەوە» کۆدەکەت بنووسە.',
-                'هذا الرقم مسجل مسبقاً! يرجى تسجيل الدخول برمزك.',
-                'This number is already registered! Please sign in with your code.',
-              ),
-              Colors.orange,
-            );
-          } else {
-            _showSnack('کێشە لە دروستکردنی هەژمار: ${e.message}', Colors.redAccent);
-          }
-          return;
-        }
-      }
-
-      // ٢) چوونەژوورەوە بە ژمارە مۆبایل + کۆدەکەت (وشەی نهێنی)
-      final enteredCode = _patientPasswordCtrl.text.trim();
-      if (enteredCode.isEmpty) {
-        _showSnack(
-          _tr('تکایە کۆدی هەژمارەکەت بنووسە', 'يرجى إدخال رمز الحساب',
-              'Please enter your account code'),
-          Colors.orange,
-        );
-        return;
-      }
-
-      try {
-        final authResponse = await client.auth.signInWithPassword(
-          email: authEmail,
-          password: enteredCode,
-        );
-        final user = authResponse.user;
-        if (user == null) throw Exception('چوونەژوورەوە سەرکەوتوو نەبوو.');
-        final role = (user.userMetadata?['role'] ?? '').toString();
-        if (role == 'doctor') {
-          await client.auth.signOut();
-          _showSnack('ئەم ژمارەیە هی هەژماری پزیشکە، نەک نەخۆش.', Colors.redAccent);
-          return;
-        }
-        await _cacheActivePatient(user);
-        _openPatientHomeAndBookDoctor(openBookingDirectly: true);
-      } on AuthException {
-        _showSnack(
-          _tr(
-            'ژمارە مۆبایل یان کۆدەکە هەڵەیە! دڵنیابە لە کۆدەکەت (نموونە: RNM-123456).',
-            'رقم الهاتف أو الرمز غير صحيح!',
-            'Incorrect phone number or code!',
-          ),
-          Colors.redAccent,
-        );
-      }
-    } catch (e) {
-      _showSnack('کێشە لە چوونەژوورەوە:\n$e', Colors.redAccent);
-    } finally {
-      if (mounted) setState(() => _patientBusy = false);
-    }
-  }
-
-  // --- چوونەژوورەوەی پزیشک بە Supabase Auth ---
-  Future<void> _submitDoctor() async {
-    final email = _doctorIdOrPhoneCtrl.text.trim();
-    final password = _doctorPasswordCtrl.text;
-
-    if (email.isEmpty) {
-      _showSnack('تکایە ئیمەیڵی پزیشک بنووسە', Colors.orange);
-      return;
-    }
-
-    if (!email.contains('@')) {
-      _showSnack('تکایە ئیمەیڵێکی دروست بنووسە', Colors.orange);
-      return;
-    }
-
-    if (password.isEmpty) {
-      _showSnack('تکایە وشەی نهێنی بنووسە', Colors.orange);
-      return;
-    }
-
-    try {
-      final authResponse =
-          await Supabase.instance.client.auth.signInWithPassword(
-        email: email,
-        password: password,
-      );
-
-      final user = authResponse.user;
-
-      if (user == null) {
-        throw Exception('چوونەژوورەوە سەرکەوتوو نەبوو.');
-      }
-
-      try {
-        final ownerAuthorized = await Supabase.instance.client
-            .rpc('renma_owner_is_authorized_v1');
-        if (ownerAuthorized == true) {
-          if (!mounted) return;
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(
-              builder: (_) => const RenmaOwnerDashboard(),
-            ),
-          );
-          return;
-        }
-      } catch (ownerCheckError) {
-        debugPrint('RENMA owner permission check: $ownerCheckError');
-      }
-
-      final doctorRow = await Supabase.instance.client
-          .from('doctors')
-          .select()
-          .eq('profile_id', user.id)
-          .maybeSingle();
-
-      if (doctorRow == null) {
-        await Supabase.instance.client.auth.signOut();
-
-        if (!mounted) return;
-
-        _showSnack(
-          'هەژماری Auth هەیە، بەڵام پرۆفایلی پزیشک تۆمار نەکراوە. '
-          'تکایە لە «دروستکردنی هەژماری پزیشکی نوێ» تۆماری تەواو بکە.',
-          Colors.orange,
-        );
-        return;
-      }
-
-      final doctorModel = DoctorModel.fromMap(
-        Map<String, dynamic>.from(doctorRow),
-      );
-
-      if (kIsWeb) {
-        html.window.localStorage['renma_active_doctor'] =
-            jsonEncode(doctorRow);
-      }
-
-      if (!mounted) return;
-
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (_) => DoctorHomeScreen(
-            doctor: doctorModel,
-          ),
-        ),
-      );
-    } on AuthException catch (e) {
-      if (!mounted) return;
-
-      _showSnack(
-        'ئیمەیڵ یان وشەی نهێنی هەڵەیە: ${e.message}',
-        Colors.redAccent,
-      );
-    } catch (e) {
-      if (!mounted) return;
-
-      _showSnack(
-        'کێشەیەک هەیە لە چوونەژوورەوە:\n$e',
-        Colors.redAccent,
-      );
-    }
-  }
-
-  Future<void> _submitPharmacy() async {
-    if (_pharmacyBusy) return;
-    final email = _pharmacyEmailCtrl.text.trim();
-    final password = _pharmacyPasswordCtrl.text;
-    if (!email.contains('@') || password.isEmpty) {
-      _showSnack(
-        _tr('ئیمەیڵ و وشەی نهێنی دروست بنووسە.',
-            'أدخل البريد الإلكتروني وكلمة المرور.',
-            'Enter a valid email and password.'),
-        Colors.orange,
-      );
-      return;
-    }
-
-    setState(() => _pharmacyBusy = true);
-    var signedIn = false;
-    try {
-      final client = Supabase.instance.client;
-      final response = await client.auth.signInWithPassword(
-        email: email,
-        password: password,
-      );
-      final user = response.user;
-      if (user == null) throw StateError('Pharmacy sign-in failed.');
-      signedIn = true;
-
-      final doctor = await client.from('doctors')
-          .select('specialty, specialty2')
-          .eq('profile_id', user.id)
-          .maybeSingle();
-      final pharmacist = doctor != null &&
-          ((doctor['specialty'] ?? '').toString().trim() == 'دەرمانساز' ||
-           (doctor['specialty2'] ?? '').toString().trim() == 'دەرمانساز');
-      if (!pharmacist) {
-        await client.auth.signOut();
-        signedIn = false;
-        if (!mounted) return;
-        _showSnack(_tr('ئەم هەژمارە وەک دەرمانساز تۆمار نەکراوە.',
-            'هذا الحساب غير مسجل كصيدلي.',
-            'This account is not registered as a pharmacist.'),
-          Colors.orange);
-        return;
-      }
-
-      if (!mounted) return;
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute<void>(
-          builder: (_) => const RenmaPharmacyMainBridgePreview(),
-        ),
-      );
-    } on AuthException catch (e) {
-      if (!mounted) return;
-      _showSnack('${_tr('چوونەژوورەوەی دەرمانساز سەرکەوتوو نەبوو.',
-          'فشل تسجيل دخول الصيدلي.',
-          'Pharmacist sign-in failed.')} ${e.message}', Colors.redAccent);
-    } catch (error) {
-      if (signedIn) {
-        try { await Supabase.instance.client.auth.signOut(); } catch (_) {}
-      }
-      if (!mounted) return;
-      _showSnack('${_tr('پشکنینی هەژماری دەرمانساز سەرکەوتوو نەبوو.',
-          'تعذر التحقق من حساب الصيدلي.',
-          'Could not verify the pharmacist account.')} $error',
-        Colors.redAccent);
-    } finally {
-      if (mounted) setState(() => _pharmacyBusy = false);
-    }
-  }
-
-  Widget _buildPharmacyTab() {
-    return SingleChildScrollView(
-      child: Column(children: [
-        TextField(
-          controller: _pharmacyEmailCtrl,
-          keyboardType: TextInputType.emailAddress,
-          decoration: _greenInputDecoration(
-            labelText: _tr('ئیمەیڵی دەرمانساز', 'البريد الإلكتروني للصيدلي', 'Pharmacist email'),
-            prefixIcon: Icons.email_rounded,
-          ),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _pharmacyPasswordCtrl,
-          obscureText: _obscurePharmacyPassword,
-          onSubmitted: (_) => _submitPharmacy(),
-          decoration: _greenInputDecoration(
-            labelText: _tr('وشەی نهێنی', 'كلمة المرور', 'Password'),
-            prefixIcon: Icons.lock_rounded,
-            suffixIcon: IconButton(
-              icon: Icon(_obscurePharmacyPassword
-                  ? Icons.visibility_off_rounded : Icons.visibility_rounded),
-              onPressed: () => setState(
-                () => _obscurePharmacyPassword = !_obscurePharmacyPassword,
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 18),
-        SizedBox(
-          width: double.infinity,
-          height: 48,
-          child: ElevatedButton.icon(
-            onPressed: _pharmacyBusy ? null : _submitPharmacy,
-            icon: const Icon(Icons.local_pharmacy_rounded),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: navyDark,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-            ),
-            label: Text(_pharmacyBusy
-                ? _tr('پشکنینی هەژمار...', 'التحقق من الحساب...', 'Checking account...')
-                : _tr('چوونەژوورەوەی دەرمانساز', 'دخول الصيدلي', 'Pharmacist login')),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Text(
-          _tr('ئەم داشبۆردە هێشتا پێشبینینە؛ کۆگا و فرۆشتن داتای نموونەییە.',
-              'هذه لوحة تجريبية؛ بيانات المخزون والمبيعات تجريبية.',
-              'This is a preview; inventory and sales contain sample data.'),
-          textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 12, color: Colors.black54),
-        ),
-      ]),
-    );
-  }
-
-  Future<void> _submitDentist() async {
-    if (_dentistBusy) return;
-    final email = _dentistEmailCtrl.text.trim();
-    final password = _dentistPasswordCtrl.text;
-    if (!email.contains('@') || password.isEmpty) {
-      _showSnack(
-        _tr('ئیمەیڵ و وشەی نهێنی دروست بنووسە.',
-            'أدخل البريد الإلكتروني وكلمة المرور.',
-            'Enter a valid email and password.'),
-        Colors.orange,
-      );
-      return;
-    }
-
-    setState(() => _dentistBusy = true);
-    var signedIn = false;
-    try {
-      final client = Supabase.instance.client;
-      final response = await client.auth.signInWithPassword(
-        email: email,
-        password: password,
-      );
-      final user = response.user;
-      if (user == null) throw StateError('Dentist sign-in failed.');
-      signedIn = true;
-
-      final doctor = await client
-          .from('doctors')
-          .select()
-          .eq('profile_id', user.id)
-          .maybeSingle();
-
-      final isDentist = doctor != null &&
-          ((doctor['specialty'] ?? '').toString().trim() == 'ددان' ||
-              (doctor['specialty2'] ?? '').toString().trim() == 'ددان');
-
-      if (!isDentist) {
-        await client.auth.signOut();
-        signedIn = false;
-        if (!mounted) return;
-        _showSnack(
-          _tr('ئەم هەژمارە وەک ددانساز (پسپۆڕی ددان) تۆمار نەکراوە.',
-              'هذا الحساب غير مسجل كطبيب أسنان.',
-              'This account is not registered as a dentist.'),
-          Colors.orange,
-        );
-        return;
-      }
-
-      if (kIsWeb) {
-        html.window.localStorage['renma_active_doctor'] = jsonEncode(doctor);
-      }
-
-      if (!mounted) return;
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute<void>(
-          builder: (_) => RenmaDentistDashboard(
-            doctorRow: Map<String, dynamic>.from(doctor),
-          ),
-        ),
-      );
-    } on AuthException catch (e) {
-      if (!mounted) return;
-      _showSnack(
-        '${_tr('چوونەژوورەوەی ددانساز سەرکەوتوو نەبوو.', 'فشل تسجيل دخول طبيب الأسنان.', 'Dentist sign-in failed.')} ${e.message}',
-        Colors.redAccent,
-      );
-    } catch (error) {
-      if (signedIn) {
-        try {
-          await Supabase.instance.client.auth.signOut();
-        } catch (_) {}
-      }
-      if (!mounted) return;
-      _showSnack(
-        '${_tr('پشکنینی هەژماری ددانساز سەرکەوتوو نەبوو.', 'تعذر التحقق من حساب طبيب الأسنان.', 'Could not verify the dentist account.')} $error',
-        Colors.redAccent,
-      );
-    } finally {
-      if (mounted) setState(() => _dentistBusy = false);
-    }
-  }
-
-  Widget _buildDentistTab() {
-    return SingleChildScrollView(
-      child: Column(
-        children: [
-          TextField(
-            controller: _dentistEmailCtrl,
-            keyboardType: TextInputType.emailAddress,
-            decoration: _greenInputDecoration(
-              labelText: _tr('ئیمەیڵی ددانساز', 'البريد الإلكتروني لطبيب الأسنان', 'Dentist email'),
-              prefixIcon: Icons.email_rounded,
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _dentistPasswordCtrl,
-            obscureText: _obscureDentistPassword,
-            onSubmitted: (_) => _submitDentist(),
-            decoration: _greenInputDecoration(
-              labelText: _tr('وشەی نهێنی', 'كلمة المرور', 'Password'),
-              prefixIcon: Icons.lock_rounded,
-              suffixIcon: IconButton(
-                icon: Icon(_obscureDentistPassword
-                    ? Icons.visibility_off_rounded
-                    : Icons.visibility_rounded),
-                onPressed: () => setState(
-                  () => _obscureDentistPassword = !_obscureDentistPassword,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 18),
-          SizedBox(
-            width: double.infinity,
-            height: 48,
-            child: ElevatedButton.icon(
-              onPressed: _dentistBusy ? null : _submitDentist,
-              icon: const Icon(Icons.medical_services_rounded),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: navyDark,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-              ),
-              label: Text(
-                _dentistBusy
-                    ? _tr('پشکنینی هەژمار...', 'التحقق من الحساب...', 'Checking account...')
-                    : _tr('چوونەژوورەوەی ددانساز', 'دخول طبيب الأسنان', 'Dentist login'),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            _tr(
-              'بۆ چوونەژوورەوەی ددانساز، پێویستە پسپۆڕی هەژمارەکەت «ددان» بێت.',
-              'لدخول طبيب الأسنان، يجب أن يكون التخصص المسجل «ددان».',
-              'Dentist login requires your registered specialty to be Dental.',
-            ),
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 12, color: Colors.black54),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _submitSecretary() async {
-    if (_secretaryBusy) return;
-    final email = _secretaryEmailCtrl.text.trim();
-    final password = _secretaryPasswordCtrl.text;
-    if (!email.contains('@') || password.isEmpty) {
-      _showSnack('تکایە ئیمەیڵ و وشەی نهێنی دروست بنووسە.', Colors.orange);
-      return;
-    }
-    final name = _secretaryNameCtrl.text.trim();
-    final phone = _secretaryPhoneCtrl.text.trim();
-    if (_secretaryRegister && (name.isEmpty || phone.isEmpty || password.length < 6)) {
-      _showSnack('ناو، ژمارەی مۆبایل و وشەی نهێنی لانیکەم ٦ پیت پێویستن.', Colors.orange);
-      return;
-    }
-    setState(() => _secretaryBusy = true);
-    try {
-      final client = Supabase.instance.client;
-      if (_secretaryRegister) {
-        final result = await client.auth.signUp(
-          email: email,
-          password: password,
-          data: {'full_name': name, 'phone': phone, 'role': 'secretary'},
-        );
-        if (result.user == null) throw Exception('هەژمارەکە دروست نەکرا.');
-        if (result.session != null) {
-          await client.from('profiles').upsert({
-            'id': result.user!.id,
-            'full_name': name,
-            'phone': phone,
-            'email': email,
-            'role': 'secretary',
-          }, onConflict: 'id');
-          await client.auth.signOut();
-        }
-        if (!mounted) return;
-        setState(() => _secretaryRegister = false);
-        _showSnack('هەژمارەکە تۆمارکرا. ئەگەر داوا کرا، ئیمەیڵەکەت پشتڕاست بکەرەوە. بۆ بینینی نۆرەکانی پزیشک پێویستت بە پەسەندی ئەو هەیە.', Colors.green);
-        return;
-      }
-      final response = await client.auth.signInWithPassword(email: email, password: password);
-      final user = response.user;
-      if (user == null) throw Exception('چوونەژوورەوە سەرکەوتوو نەبوو.');
-      try {
-        final secretaryInfo = await client.rpc('renma_secretary_my_code');
-        if (secretaryInfo is! Map ||
-            secretaryInfo['code'] is! String ||
-            (secretaryInfo['code'] as String).isEmpty) {
-          throw StateError('هەژماری سکرتێر پشتڕاست نەکرایەوە.');
-        }
-      } catch (_) {
-        await client.auth.signOut();
-        rethrow;
-      }
-      if (!mounted) return;
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (_) => const RenmaSecretaryPortalQueueScreen()),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      _showSnack('کێشە لە هەژماری سکرتێر: $e', Colors.redAccent);
-    } finally {
-      if (mounted) setState(() => _secretaryBusy = false);
-    }
-  }
-
-  Widget _buildSecretaryTab() {
-    return SingleChildScrollView(
-      child: Column(
-        children: [
-          TextField(
-            controller: _secretaryEmailCtrl,
-            keyboardType: TextInputType.emailAddress,
-            decoration: _greenInputDecoration(
-              labelText: _tr('ئیمەیڵی سکرتێر', 'بريد السكرتير الإلكتروني', 'Secretary email'),
-              prefixIcon: Icons.email_rounded,
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _secretaryPasswordCtrl,
-            obscureText: _obscureSecretaryPassword,
-            decoration: _greenInputDecoration(
-              labelText: _tr('وشەی نهێنی', 'كلمة المرور', 'Password'),
-              prefixIcon: Icons.lock_rounded,
-              suffixIcon: IconButton(
-                icon: Icon(_obscureSecretaryPassword ? Icons.visibility_off : Icons.visibility),
-                onPressed: () => setState(() => _obscureSecretaryPassword = !_obscureSecretaryPassword),
-              ),
-            ),
-          ),
-          if (_secretaryRegister) ...[
-            const SizedBox(height: 12),
-            TextField(
-              controller: _secretaryNameCtrl,
-              decoration: _greenInputDecoration(
-                labelText: _tr('ناوی تەواو', 'الاسم الكامل', 'Full name'),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _secretaryPhoneCtrl,
-              keyboardType: TextInputType.phone,
-              decoration: _greenInputDecoration(
-                labelText: _tr('ژمارەی مۆبایل', 'رقم الهاتف', 'Mobile number'),
-              ),
-            ),
-          ],
-          const SizedBox(height: 18),
-          SizedBox(
-            width: double.infinity,
-            height: 48,
-            child: ElevatedButton.icon(
-              onPressed: _secretaryBusy ? null : _submitSecretary,
-              icon: const Icon(Icons.login_rounded),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: navyDark,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-              ),
-              label: Text(_secretaryRegister
-                  ? _tr('دروستکردنی هەژماری سکرتێر', 'إنشاء حساب سكرتير', 'Create secretary account')
-                  : _tr('چوونەژوورەوەی سکرتێر', 'دخول السكرتير', 'Secretary login')),
-            ),
-          ),
-          TextButton(
-            onPressed: _secretaryBusy ? null : () => setState(() => _secretaryRegister = !_secretaryRegister),
-            style: TextButton.styleFrom(foregroundColor: navyDark),
-            child: Text(_secretaryRegister
-                ? _tr('هەژمارم هەیە', 'لدي حساب', 'I have an account')
-                : _tr('دروستکردنی هەژماری سکرتێری نوێ', 'إنشاء حساب سكرتير جديد', 'Register secretary')),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _openDoctorRegistration() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => const DoctorRegisterScreen(),
-      ),
-    );
-  }
-
-  void _showForgotPasswordDialog() {
-    final TextEditingController searchPhoneCtrl = TextEditingController();
-    int searchType = _tabController.index;
-    Map<String, dynamic>? searchResult;
-    String? notFoundMessage;
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (dialogCtx, setDialogState) => Directionality(
-          textDirection: TextDirection.rtl,
-          child: AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-            title: const Row(
-              children: [
-                Icon(Icons.lock_reset_rounded, color: doctorBlue, size: 26),
-                SizedBox(width: 8),
-                Text('دۆزینەوەی ناسنامە و وشەی نهێنی', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: navyDark)),
-              ],
-            ),
-            content: SingleChildScrollView(
-              child: Container(
-                constraints: const BoxConstraints(maxWidth: 440),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'ژمارەی مۆبایلەکەت بنووسە بۆ پیشاندانی ناسنامە و وشەی نهێنییەکەت:',
-                      style: TextStyle(fontSize: 13, color: Colors.black87),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: InkWell(
-                            onTap: () {
-                              setDialogState(() {
-                                searchType = 0;
-                                searchResult = null;
-                                notFoundMessage = null;
-                              });
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              decoration: BoxDecoration(
-                                color: searchType == 0 ? doctorBlue : Colors.grey.shade100,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Center(
-                                child: Text(
-                                  'هەژماری نەخۆش',
-                                  style: TextStyle(
-                                    color: searchType == 0 ? Colors.white : Colors.black87,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: InkWell(
-                            onTap: () {
-                              setDialogState(() {
-                                searchType = 1;
-                                searchResult = null;
-                                notFoundMessage = null;
-                              });
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              decoration: BoxDecoration(
-                                color: searchType == 1 ? doctorBlue : Colors.grey.shade100,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Center(
-                                child: Text(
-                                  'هەژماری پزیشک',
-                                  style: TextStyle(
-                                    color: searchType == 1 ? Colors.white : Colors.black87,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: searchPhoneCtrl,
-                      keyboardType: TextInputType.phone,
-                      autofocus: true,
-                      decoration: _greenInputDecoration(
-                        labelText: _tr('ژمارەی مۆبایل', 'رقم الهاتف', 'Phone number'),
-                        prefixIcon: Icons.phone_rounded,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 42,
-                      child: ElevatedButton.icon(
-                        onPressed: () {
-                          final queryPhone = searchPhoneCtrl.text.trim();
-                          if (queryPhone.isEmpty) return;
-                          setDialogState(() {
-                            searchResult = null;
-                            notFoundMessage = null;
-                          });
-                          if (searchType == 1) {
-                            if (kIsWeb) {
-                              try {
-                                final raw = html.window.localStorage['renma_registered_doctors'];
-                                if (raw != null) {
-                                  final List docs = jsonDecode(raw);
-                                  for (var d in docs) {
-                                    final p = (d['phone'] ?? '').toString().trim();
-                                    if (p == queryPhone) {
-                                      setDialogState(() {
-                                        searchResult = Map<String, dynamic>.from(d);
-                                      });
-                                      return;
-                                    }
-                                  }
-                                }
-                              } catch (_) {}
-                            }
-                            setDialogState(() {
-                              notFoundMessage = 'هیچ هەژمارێکی پزیشک بەم ژمارە مۆبایلە نەدۆزرایەوە!';
+                          setDialogState(() => saving = true);
+                          try {
+                            await Supabase.instance.client
+                                .from('renma_live_ads')
+                                .insert({
+                              'title': title,
+                              'description': descCtrl.text.trim(),
+                              'image_data': imageDataUrl ?? '',
+                              'contact_phone': phoneCtrl.text.trim(),
+                              'author_name': widget.userName,
+                              'author_phone': widget.userPhone,
+                              'created_at':
+                                  DateTime.now().toUtc().toIso8601String(),
                             });
-                          } else {
-                            if (kIsWeb) {
-                              try {
-                                final rawUsers = html.window.localStorage['renma_registered_users'];
-                                if (rawUsers != null) {
-                                  final List users = jsonDecode(rawUsers);
-                                  for (var u in users) {
-                                    final p = (u['phone'] ?? '').toString().trim();
-                                    if (p == queryPhone) {
-                                      setDialogState(() {
-                                        searchResult = Map<String, dynamic>.from(u);
-                                      });
-                                      return;
-                                    }
-                                  }
-                                }
-                              } catch (_) {}
+                            if (dialogCtx.mounted) Navigator.pop(dialogCtx);
+                            await _loadAds();
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                      'ڕیکلامەکەت بە سەرکەوتوویی بڵاوکرایەوە ✓'),
+                                  backgroundColor: _primary,
+                                ),
+                              );
                             }
-                            setDialogState(() {
-                              notFoundMessage = 'هیچ هەژمارێکی نەخۆش بەم ژمارە مۆبایلە نەدۆزرایەوە!';
-                            });
+                          } catch (e) {
+                            setDialogState(() => saving = false);
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('$e'),
+                                  backgroundColor: Colors.redAccent,
+                                ),
+                              );
+                            }
                           }
                         },
-                        icon: const Icon(Icons.search_rounded, size: 18),
-                        label: const Text('دۆزینەوەی زانیاری', style: TextStyle(fontWeight: FontWeight.bold)),
-                        style: ElevatedButton.styleFrom(backgroundColor: navyDark, foregroundColor: Colors.white),
+                  icon: const Icon(Icons.publish_rounded, size: 18),
+                  label: Text(saving ? '...' : 'بڵاوکردنەوەی ڕاستەوخۆ'),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    titleCtrl.dispose();
+    descCtrl.dispose();
+    phoneCtrl.dispose();
+  }
+
+  void _openAdDetails(Map<String, dynamic> ad) {
+    final imgRaw = (ad['image_data'] ?? '').toString();
+    final bytes = imgRaw.isNotEmpty ? _decodeDataUrl(imgRaw) : null;
+    final title = (ad['title'] ?? '').toString();
+    final desc = (ad['description'] ?? '').toString();
+    final phone = (ad['contact_phone'] ?? '').toString();
+    final author = (ad['author_name'] ?? '').toString();
+    final isMine = widget.userPhone.isNotEmpty &&
+        (ad['author_phone'] ?? '').toString() == widget.userPhone;
+
+    showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          contentPadding: const EdgeInsets.all(16),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (bytes != null)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: Image.memory(
+                        bytes,
+                        width: double.infinity,
+                        height: 220,
+                        fit: BoxFit.cover,
                       ),
                     ),
-                    if (notFoundMessage != null) ...[
-                      const SizedBox(height: 14),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(color: Colors.red.shade50, borderRadius: BorderRadius.circular(10), border: Border.all(color: Colors.red.shade200)),
-                        child: Text(notFoundMessage!, style: const TextStyle(color: Colors.red, fontSize: 12, fontWeight: FontWeight.bold)),
-                      ),
-                    ],
+                  const SizedBox(height: 12),
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w900,
+                      color: Color(0xFF060D1A),
+                    ),
+                  ),
+                  if (author.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'بڵاوکەرەوە: $author',
+                      style:
+                          const TextStyle(fontSize: 12, color: Colors.black54),
+                    ),
                   ],
-                ),
+                  if (desc.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      desc,
+                      style: const TextStyle(fontSize: 13.5, height: 1.5),
+                    ),
+                  ],
+                  if (phone.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE7F3FF),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.phone_in_talk_rounded,
+                              color: _primary, size: 18),
+                          const SizedBox(width: 8),
+                          Text(
+                            phone,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w900,
+                              color: _primary,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('داخستن')),
-            ],
           ),
+          actions: [
+            if (isMine)
+              TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: Colors.redAccent),
+                onPressed: () async {
+                  try {
+                    await Supabase.instance.client
+                        .from('renma_live_ads')
+                        .delete()
+                        .eq('id', ad['id']);
+                    if (dialogCtx.mounted) Navigator.pop(dialogCtx);
+                    await _loadAds();
+                  } catch (_) {}
+                },
+                icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                label: const Text('سڕینەوەی ڕیکلام'),
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx),
+              child: const Text('داخستن'),
+            ),
+          ],
         ),
       ),
     );
-  }
-
-  void _showSnack(String msg, Color bg) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: bg));
   }
 
   @override
   Widget build(BuildContext context) {
-    final languageController = RenmaLanguageScope.watch(context);
-    final double tabViewHeight = _tabController.index == 0
-        ? (_isNewPatientRegister ? 320 : 265)
-        : 400;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFFDCE6F3), width: 1.2),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.campaign_rounded, color: _primary, size: 21),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'ڕیکلامە ڕاستەوخۆکان',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 14.5,
+                      color: Color(0xFF060D1A),
+                    ),
+                  ),
+                ),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _primary,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 7),
+                    minimumSize: Size.zero,
+                  ),
+                  onPressed: _openCreateAdDialog,
+                  icon: const Icon(Icons.add_rounded, size: 17),
+                  label: const Text(
+                    'دانانی ڕیکلام',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 18),
+                child: Center(
+                  child: SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+              )
+            else if (_ads.isEmpty)
+              Container(
+                padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: const Text(
+                  'هێشتا هیچ ڕیکلامێک دانەنراوە. یەکەم کەس بە و دوگمەی «دانانی ڕیکلام» دابگرە!',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: Colors.black54),
+                ),
+              )
+            else
+              SizedBox(
+                height: 168,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: _ads.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 10),
+                  itemBuilder: (_, idx) {
+                    final ad = _ads[idx];
+                    final imgRaw = (ad['image_data'] ?? '').toString();
+                    final bytes =
+                        imgRaw.isNotEmpty ? _decodeDataUrl(imgRaw) : null;
+                    final title = (ad['title'] ?? '').toString();
+                    final phone = (ad['contact_phone'] ?? '').toString();
 
-    return Directionality(
-      textDirection: languageController.textDirection,
-      child: Scaffold(
-        backgroundColor: greenSurface,
-        body: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Container(
-              constraints: const BoxConstraints(maxWidth: 460),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(24),
-                border: Border.all(color: greenBorder.withValues(alpha: 0.7), width: 1.4),
-                boxShadow: [
-                  BoxShadow(
-                    color: navyDark.withValues(alpha: 0.12),
-                    blurRadius: 24,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
-              ),
-              child: Column(
-                children: [
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 20),
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [navyDark, doctorBlue],
-                        begin: Alignment.topRight,
-                        end: Alignment.bottomLeft,
-                      ),
-                      borderRadius: BorderRadius.vertical(top: Radius.circular(23)),
-                    ),
-                    child: Column(
-                      children: [
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: _buildLanguageButton(),
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => _openAdDetails(ad),
+                      child: Container(
+                        width: 210,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
                         ),
-                        const SizedBox(height: 10),
-                        Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.16),
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: whatsappBright.withValues(alpha: 0.65),
-                              width: 1.5,
+                        clipBehavior: Clip.antiAlias,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Container(
+                                width: double.infinity,
+                                color: const Color(0xFFE7F3FF),
+                                child: bytes != null
+                                    ? Image.memory(bytes, fit: BoxFit.cover)
+                                    : const Icon(Icons.campaign_rounded,
+                                        size: 36, color: _primary),
+                              ),
                             ),
-                          ),
-                          child: const Icon(Icons.health_and_safety_rounded, color: goldAccent, size: 36),
-                        ),
-                        const SizedBox(height: 10),
-                        const Text(
-                          'ڕێنما هێڵس | RENMA HEALTH',
-                          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          _tr(
-                            'سیستەمی نۆرەگرتن و مەلەفی پزیشکی دیجیتاڵی',
-                            'نظام المواعيد والملف الطبي الرقمي',
-                            'Digital appointments and medical records',
-                          ),
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            fontFamilyFallback: [
-                              'Noto Sans Arabic',
-                              'Tahoma',
-                              'Arial',
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  TabBar(
-                    controller: _tabController,
-                    labelColor: navyDark,
-                    unselectedLabelColor: Colors.black54,
-                    indicatorColor: whatsappBright,
-                    indicatorWeight: 3.5,
-                    tabs: [
-                      Tab(
-                        icon: const Icon(Icons.person_rounded),
-                        text: _tr('هەژماری نەخۆش', 'حساب المريض', 'Patient'),
-                      ),
-                      Tab(
-                        icon: const Icon(Icons.medical_services_rounded),
-                        text: _tr('هەژماری پزیشک', 'حساب الطبيب', 'Doctor'),
-                      ),
-                    ],
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(22, 22, 22, 8),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      height: tabViewHeight,
-                      child: TabBarView(
-                        controller: _tabController,
-                        children: [
-                          _buildPatientTab(),
-                          _buildDoctorTab(),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(16, 2, 16, 10),
-                    child: RenmaPublicAdsShowcase(
-                      compactMode: true,
-                      showHeader: false,
-                      showCategoryFilter: false,
-                      showCityFilter: false,
-                      hideWhenEmpty: false,
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 18),
-                    child: TextButton.icon(
-                      onPressed: _showForgotPasswordDialog,
-                      icon: const Icon(Icons.lock_reset_rounded, size: 18, color: doctorBlue),
-                      label: Text(
-                        _tr(
-                          'ناسنامە یان وشەی نهێنیت بیرچووە؟ (گەڕاندنەوە بە مۆبایل)',
-                          'هل نسيت المعرّف أو كلمة المرور؟ (استرجاع عبر الهاتف)',
-                          'Forgot ID or password? (Recover by phone)',
-                        ),
-                        style: const TextStyle(
-                          color: navyDark,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 13,
-                          fontFamilyFallback: [
-                            'Noto Sans Arabic',
-                            'Tahoma',
-                            'Arial',
+                            Padding(
+                              padding: const EdgeInsets.all(8),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 12.5,
+                                      color: Color(0xFF060D1A),
+                                    ),
+                                  ),
+                                  if (phone.isNotEmpty)
+                                    Text(
+                                      phone,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: _primary,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
                           ],
                         ),
                       ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  // --- تابی نەخۆش: بێبەرامبەر بە کۆدی تایبەت + خەزنکردنی ناچاری لە گەلەری ---
-  Widget _buildPatientTab() {
-    return SingleChildScrollView(
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: ChoiceChip(
-                  selected: !_isNewPatientRegister,
-                  selectedColor: doctorBlue.withValues(alpha: 0.2),
-                  label: Center(
-                    child: Text(
-                      _tr('چوونەژوورەوە', 'تسجيل الدخول', 'Sign In'),
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                  onSelected: (_) => setState(() {
-                    _isNewPatientRegister = false;
-                  }),
+                    );
+                  },
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: ChoiceChip(
-                  selected: _isNewPatientRegister,
-                  selectedColor: doctorBlue.withValues(alpha: 0.2),
-                  label: Center(
-                    child: Text(
-                      _tr('ئەکاونتی نوێ', 'حساب جديد', 'New Account'),
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                  onSelected: (_) => setState(() {
-                    _isNewPatientRegister = true;
-                  }),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _patientPhoneCtrl,
-            keyboardType: TextInputType.phone,
-            decoration: _greenInputDecoration(
-              labelText: _tr('ژمارەی مۆبایل *', 'رقم الهاتف *', 'Mobile number *'),
-              prefixIcon: Icons.phone_rounded,
-            ),
-          ),
-          const SizedBox(height: 10),
-          if (_isNewPatientRegister) ...[
-            TextField(
-              controller: _patientNameCtrl,
-              decoration: _greenInputDecoration(
-                labelText: _tr('ناوی تەواوی نەخۆش *', 'اسم المريض الكامل *',
-                    'Patient full name *'),
-                prefixIcon: Icons.badge_rounded,
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _patientAgeCtrl,
-              keyboardType: TextInputType.number,
-              onSubmitted: (_) => _submitPatient(),
-              decoration: _greenInputDecoration(
-                labelText: _tr('موالید (ساڵی لەدایکبوون) *',
-                    'سنة الميلاد (المواليد) *', 'Birth year *'),
-                prefixIcon: Icons.cake_rounded,
-              ),
-            ),
-          ] else ...[
-            TextField(
-              controller: _patientPasswordCtrl,
-              obscureText: _obscurePatientPass,
-              onSubmitted: (_) => _submitPatient(),
-              decoration: _greenInputDecoration(
-                labelText: _tr('کۆدی هەژمارەکەت (نموونە: RNM-123456)',
-                    'رمز حسابك (مثال: RNM-123456)', 'Your account code'),
-                prefixIcon: Icons.vpn_key_rounded,
-                suffixIcon: IconButton(
-                  icon: Icon(
-                    _obscurePatientPass
-                        ? Icons.visibility_off_rounded
-                        : Icons.visibility_rounded,
-                    color: doctorBlue,
-                  ),
-                  onPressed: () =>
-                      setState(() => _obscurePatientPass = !_obscurePatientPass),
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            height: 50,
-            child: ElevatedButton.icon(
-              onPressed: _patientBusy ? null : _submitPatient,
-              icon: _patientBusy
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.white),
-                    )
-                  : Icon(_isNewPatientRegister
-                      ? Icons.person_add_alt_1_rounded
-                      : Icons.login_rounded),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: navyDark,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14)),
-              ),
-              label: Text(
-                _patientBusy
-                    ? _tr('چاوەڕوان بە...', 'يرجى الانتظار...', 'Please wait...')
-                    : _isNewPatientRegister
-                        ? _tr('دروستکردنی ئەکاونت و وەرگرتنی کۆد',
-                            'إنشاء حساب واستلام الرمز', 'Create account & get code')
-                        : _tr('چوونەژوورەوە بۆ ئەکاونت', 'دخول للحساب',
-                            'Sign in to account'),
-                style:
-                    const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // --- تابی دکتۆر ---
-  Widget _buildDoctorTab() {
-    return Column(
-      children: [
-        Wrap(
-          spacing: 6,
-          runSpacing: 4,
-          alignment: WrapAlignment.center,
-          children: [
-            ChoiceChip(
-              label: Text(_tr('پزیشک', 'طبيب', 'Doctor')),
-              selected: !_secretarySelected && !_pharmacySelected && !_dentistSelected,
-              selectedColor: doctorBlue.withValues(alpha: 0.2),
-              onSelected: (_) => setState(() {
-                _secretarySelected = false;
-                _pharmacySelected = false;
-                _dentistSelected = false;
-              }),
-            ),
-            ChoiceChip(
-              label: Text(_tr('ددانساز', 'طبيب أسنان', 'Dentist')),
-              selected: _dentistSelected,
-              selectedColor: doctorBlue.withValues(alpha: 0.2),
-              onSelected: (_) => setState(() {
-                _secretarySelected = false;
-                _pharmacySelected = false;
-                _dentistSelected = true;
-              }),
-            ),
-            ChoiceChip(
-              label: Text(_tr('سکرتێر', 'سكرتير', 'Secretary')),
-              selected: _secretarySelected,
-              selectedColor: doctorBlue.withValues(alpha: 0.2),
-              onSelected: (_) => setState(() {
-                _secretarySelected = true;
-                _pharmacySelected = false;
-                _dentistSelected = false;
-              }),
-            ),
-            ChoiceChip(
-              label: Text(_tr('دەرمانساز', 'صيدلي', 'Pharmacist')),
-              selected: _pharmacySelected,
-              selectedColor: doctorBlue.withValues(alpha: 0.2),
-              onSelected: (_) => setState(() {
-                _secretarySelected = false;
-                _pharmacySelected = true;
-                _dentistSelected = false;
-              }),
-            ),
           ],
         ),
-        const SizedBox(height: 10),
-        Expanded(child: _secretarySelected
-            ? _buildSecretaryTab()
-            : _pharmacySelected
-                ? _buildPharmacyTab()
-                : _dentistSelected
-                    ? _buildDentistTab()
-                    : _buildOriginalDoctorTab()),
-      ],
-    );
-  }
-
-  Widget _buildOriginalDoctorTab() {
-    return SingleChildScrollView(
-      child: Column(
-        children: [
-          TextField(
-            controller: _doctorIdOrPhoneCtrl,
-            keyboardType: TextInputType.emailAddress,
-            decoration: _greenInputDecoration(
-              labelText: _tr('ئیمەیڵی پزیشک', 'بريد الطبيب الإلكتروني', 'Doctor email'),
-              prefixIcon: Icons.email_rounded,
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _doctorPasswordCtrl,
-            obscureText: _obscureDoctorPass,
-            decoration: _greenInputDecoration(
-              labelText: _tr('وشەی نهێنی', 'كلمة المرور', 'Password'),
-              prefixIcon: Icons.lock_rounded,
-              suffixIcon: IconButton(
-                icon: Icon(
-                  _obscureDoctorPass
-                      ? Icons.visibility_off_rounded
-                      : Icons.visibility_rounded,
-                  color: doctorBlue,
-                ),
-                onPressed: () => setState(
-                  () => _obscureDoctorPass = !_obscureDoctorPass,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 18),
-          SizedBox(
-            width: double.infinity,
-            height: 48,
-            child: ElevatedButton.icon(
-              onPressed: () async => _submitDoctor(),
-              icon: const Icon(Icons.login_rounded),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: navyDark,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-              ),
-              label: Text(
-                _tr(
-                  'چوونەژوورەوەی پزیشک',
-                  'دخول الطبيب',
-                  'Doctor login',
-                ),
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 15,
-                  fontFamilyFallback: [
-                    'Noto Sans Arabic',
-                    'Tahoma',
-                    'Arial',
-                  ],
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          const Row(
-            children: [
-              Expanded(child: Divider()),
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: 10),
-                child: Text(
-                  'یان',
-                  style: TextStyle(color: Colors.black54),
-                ),
-              ),
-              Expanded(child: Divider()),
-            ],
-          ),
-          const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity,
-            height: 48,
-            child: OutlinedButton.icon(
-              onPressed: _openDoctorRegistration,
-              icon: const Icon(Icons.person_add_alt_1_rounded),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: navyDark,
-                side: const BorderSide(color: doctorBlue, width: 1.5),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-              ),
-              label: Text(
-                _tr(
-                  'دروستکردنی هەژماری پزیشکی نوێ',
-                  'إنشاء حساب طبيب جديد',
-                  'Create new doctor account',
-                ),
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 14,
-                  fontFamilyFallback: [
-                    'Noto Sans Arabic',
-                    'Tahoma',
-                    'Arial',
-                  ],
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            _tr(
-              'پزیشکی نوێ ڕاستەوخۆ دەچێتە فۆرمی تەواوی تۆمارکردن؛ زانیارییەکان تەنها یەکجار پڕ دەکرێنەوە.',
-              'سينتقل الطبيب الجديد مباشرةً إلى نموذج التسجيل الكامل؛ وتُملأ البيانات مرة واحدة فقط.',
-              'A new doctor goes directly to the full registration form; information is entered only once.',
-            ),
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 12,
-              color: Colors.black54,
-              height: 1.5,
-              fontFamilyFallback: [
-                'Noto Sans Arabic',
-                'Tahoma',
-                'Arial',
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }
 }
 
-class _RenmaSecretaryWelcome extends StatelessWidget {
-  const _RenmaSecretaryWelcome();
+// ==========================================
+// ویجێتی سڕەی ڕاستەوخۆ لای نەخۆش (Live Queue Tracker — Supabase + Local)
+// ==========================================
+class PatientLiveQueueBanner extends StatefulWidget {
+  const PatientLiveQueueBanner({super.key});
+
+  @override
+  State<PatientLiveQueueBanner> createState() => _PatientLiveQueueBannerState();
+}
+
+class _PatientLiveQueueBannerState extends State<PatientLiveQueueBanner> {
+  Timer? _pollTimer;
+  int _currentServingQueue = 0;
+  int _myQueueNumber = 0;
+  String _doctorName = '';
+  String _appointmentDay = '';
+  bool _hasActiveAppointment = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkLiveQueue();
+    _pollTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (mounted) _checkLiveQueue();
+    });
+
+    if (kIsWeb) {
+      html.window.addEventListener('renma_live_queue_updated', (_) {
+        if (mounted) _checkLiveQueue();
+      });
+      html.window.addEventListener('storage', (_) {
+        if (mounted) _checkLiveQueue();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  String _todayIso() {
+    final n = DateTime.now();
+    return '${n.year.toString().padLeft(4, '0')}-'
+        '${n.month.toString().padLeft(2, '0')}-'
+        '${n.day.toString().padLeft(2, '0')}';
+  }
+
+  Future<void> _checkLiveQueue() async {
+    String myPhone = '';
+    if (kIsWeb) {
+      try {
+        final rawActivePatient = html.window.localStorage['renma_active_patient'];
+        if (rawActivePatient != null && rawActivePatient.isNotEmpty) {
+          final pData = jsonDecode(rawActivePatient);
+          myPhone = (pData['phone'] ?? '').toString().trim();
+        }
+        if (myPhone.isEmpty) {
+          myPhone = (html.window.localStorage['renma_patient_phone'] ?? '').trim();
+        }
+      } catch (_) {}
+    }
+
+    // 1. Try Live Supabase queue first for today's active appointment
+    if (myPhone.isNotEmpty) {
+      try {
+        final today = _todayIso();
+        final myRows = await Supabase.instance.client
+            .from('appointments')
+            .select('id, doctor_id, doctor_name, appointment_date, queue_number, status')
+            .eq('patient_phone', myPhone)
+            .gte('appointment_date', today)
+            .inFilter('status', ['confirmed', 'booked', 'pending'])
+            .order('appointment_date', ascending: true)
+            .limit(1);
+
+        if (myRows.isNotEmpty) {
+          final myRow = Map<String, dynamic>.from(myRows.first);
+          final docId = (myRow['doctor_id'] ?? '').toString();
+          final appDate = (myRow['appointment_date'] ?? '').toString();
+          final docName = (myRow['doctor_name'] ?? 'پزیشک').toString();
+
+          int myQueue = (myRow['queue_number'] is num)
+              ? (myRow['queue_number'] as num).toInt()
+              : 0;
+          int servingQueue = 0;
+
+          if (docId.isNotEmpty && appDate.isNotEmpty) {
+            final dayRows = await Supabase.instance.client
+                .from('appointments')
+                .select('id, queue_number, status')
+                .eq('doctor_id', docId)
+                .eq('appointment_date', appDate)
+                .order('created_at', ascending: true);
+
+            int completedCount = 0;
+            for (int i = 0; i < dayRows.length; i++) {
+              final r = dayRows[i];
+              if (r['status'] == 'completed') completedCount++;
+              if (r['id'].toString() == myRow['id'].toString() && myQueue == 0) {
+                myQueue = i + 1;
+              }
+            }
+            if (completedCount > 0) {
+              servingQueue = completedCount + 1;
+            }
+          }
+
+          if (mounted && myQueue > 0) {
+            setState(() {
+              _hasActiveAppointment = true;
+              _doctorName = docName;
+              _appointmentDay = appDate;
+              _myQueueNumber = myQueue;
+              _currentServingQueue = servingQueue;
+            });
+            return;
+          }
+        }
+      } catch (_) {
+        // Fall back to existing localStorage check smoothly
+      }
+    }
+
+    // 2. Existing localStorage check (preserved untouched)
+    if (!kIsWeb) return;
+    try {
+      final rawBookings = html.window.localStorage['renma_booked_appointments'];
+      if (rawBookings == null || rawBookings.isEmpty) {
+        if (mounted) setState(() => _hasActiveAppointment = false);
+        return;
+      }
+
+      final List allBookings = jsonDecode(rawBookings);
+
+      Map<String, dynamic>? myBooking;
+      String targetDoctorId = '';
+
+      for (var item in allBookings) {
+        final b = Map<String, dynamic>.from(item);
+        if ((b['patientPhone'] ?? '').toString().trim() == myPhone) {
+          myBooking = b;
+          targetDoctorId = (b['doctorId'] ?? '').toString();
+          break;
+        }
+      }
+
+      if (myBooking == null || targetDoctorId.isEmpty) {
+        if (mounted) setState(() => _hasActiveAppointment = false);
+        return;
+      }
+
+      int queueIndex = 0;
+      int myCalculatedQueue = 0;
+      final targetDocName = myBooking['doctorName'] ?? '';
+
+      for (var item in allBookings) {
+        final b = Map<String, dynamic>.from(item);
+        final docMatch = b['doctorId'] == targetDoctorId || b['doctorName'] == targetDocName;
+        if (docMatch) {
+          queueIndex++;
+          if ((b['patientPhone'] ?? '').toString().trim() == myPhone) {
+            myCalculatedQueue = queueIndex;
+            break;
+          }
+        }
+      }
+
+      final rawServing = html.window.localStorage['renma_live_serving_$targetDoctorId'];
+      int currentlyServing = 0;
+      if (rawServing != null && rawServing.isNotEmpty) {
+        final servingData = jsonDecode(rawServing);
+        currentlyServing = servingData['queueNumber'] ?? 0;
+      }
+
+      if (mounted) {
+        setState(() {
+          _hasActiveAppointment = true;
+          _doctorName = targetDocName;
+          _appointmentDay = myBooking?['appointmentDay'] ?? '';
+          _myQueueNumber = myCalculatedQueue;
+          _currentServingQueue = currentlyServing;
+        });
+      }
+    } catch (_) {}
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('ڕێنما هێڵس | سکرتێر')),
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.admin_panel_settings_outlined, size: 60, color: Color(0xFF128C7E)),
-            const SizedBox(height: 12),
-            const Text('بەخێربێیت بۆ هەژماری سکرتێر'),
-            const SizedBox(height: 8),
-            const Text('پانێڵی کارگێڕی سکرتێر لە هەنگاوی داهاتوودا زیاد دەکرێت.'),
-            const SizedBox(height: 20),
-            ElevatedButton(
-              onPressed: () async {
-                await Supabase.instance.client.auth.signOut();
-                if (!context.mounted) return;
-                Navigator.of(context).pushAndRemoveUntil(
-                  MaterialPageRoute(builder: (_) => const LoginScreen()),
-                  (_) => false,
-                );
-              },
-              child: const Text('چوونەدەرەوە'),
+    if (!_hasActiveAppointment || _myQueueNumber == 0) {
+      return const SizedBox.shrink();
+    }
+
+    final int peopleAhead = (_myQueueNumber - _currentServingQueue).clamp(0, 999);
+    final int estimatedMinutes = peopleAhead * 10;
+
+    Color bannerBg;
+    Color borderColor;
+    Color titleColor;
+    String statusTitle;
+    String statusSubtitle;
+    IconData statusIcon;
+
+    if (_currentServingQueue == _myQueueNumber && _myQueueNumber > 0) {
+      bannerBg = const Color(0xFFF0FDF4);
+      borderColor = const Color(0xFF16A34A);
+      titleColor = const Color(0xFF15803D);
+      statusTitle = '🎉 ئێستا نۆرەی تۆیە!';
+      statusSubtitle = 'پزیشک بانگی کردوویت، فەرموو بۆ ژووری دکتۆر $_doctorName.';
+      statusIcon = Icons.medical_services_rounded;
+    } else if (peopleAhead == 1) {
+      bannerBg = const Color(0xFFFFFBEB);
+      borderColor = const Color(0xFFD97706);
+      titleColor = const Color(0xFFB45309);
+      statusTitle = '⚠️ تەنها ١ نەخۆش لە پێشتە!';
+      statusSubtitle = 'تکایە بەڕێبکەوە، چەند خولەکێکی تر نۆرەکەت دێت.';
+      statusIcon = Icons.directions_run_rounded;
+    } else if (_currentServingQueue == 0) {
+      bannerBg = const Color(0xFFF8FAFC);
+      borderColor = const Color(0xFF94A3B8);
+      titleColor = const Color(0xFF334155);
+      statusTitle = 'نۆرەکەت تۆمارکراوە لای ($_doctorName)';
+      statusSubtitle = 'بەروار: $_appointmentDay • نۆرەی تۆ: #$_myQueueNumber • پزیشک دەستپێدەکات.';
+      statusIcon = Icons.access_time_rounded;
+    } else {
+      bannerBg = const Color(0xFFF0F9FF);
+      borderColor = const Color(0xFF0284C7);
+      titleColor = const Color(0xFF0369A1);
+      statusTitle = 'دکتۆر ئێستا نەخۆشی (#$_currentServingQueue) دەبینێت';
+      statusSubtitle = '$peopleAhead نەخۆش لە پێشت ماون • کاتی خەمڵێنراو: نزیکەی $estimatedMinutes خولەک.';
+      statusIcon = Icons.hourglass_top_rounded;
+    }
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: bannerBg,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: borderColor, width: 2.0),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0A000000),
+            blurRadius: 8,
+            offset: Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: borderColor.withOpacity(0.14),
+              shape: BoxShape.circle,
             ),
-          ],
-        ),
+            child: Icon(statusIcon, color: borderColor, size: 26),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        statusTitle,
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                          color: titleColor,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: borderColor,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'نۆرەت: #$_myQueueNumber',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  statusSubtitle,
+                  style: const TextStyle(fontSize: 12, color: Colors.black87, height: 1.3),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            onPressed: _checkLiveQueue,
+            icon: const Icon(Icons.refresh_rounded, size: 20),
+            color: borderColor,
+            tooltip: 'نوێکردنەوەی سڕە',
+          ),
+        ],
       ),
     );
   }

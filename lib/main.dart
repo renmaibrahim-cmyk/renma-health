@@ -60,9 +60,9 @@ class RenmaHealthApp extends StatefulWidget {
 }
 
 class _RenmaHealthAppState extends State<RenmaHealthApp> {
-  static const Color _whatsappDarkGreen = Color(0xFF075E54);
-  static const Color _whatsappTealGreen = Color(0xFF128C7E);
-  static const Color _whatsappLightBg = Color(0xFFEFF7F3);
+  static const Color _whatsappDarkGreen = Color(0xFF1877F2);
+  static const Color _whatsappTealGreen = Color(0xFF165BD4);
+  static const Color _whatsappLightBg = Color(0xFFF0F2F5);
 
   final _RenmaRouteTracker _routeTracker = _RenmaRouteTracker();
   StreamSubscription<AuthState>? _authSubscription;
@@ -151,7 +151,7 @@ class _RenmaHealthAppState extends State<RenmaHealthApp> {
             ),
             inputDecorationTheme: InputDecorationTheme(
               filled: true,
-              fillColor: const Color(0xFFF6FBF8),
+              fillColor: const Color(0xFFF5F8FF),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(14),
                 borderSide: const BorderSide(
@@ -162,7 +162,7 @@ class _RenmaHealthAppState extends State<RenmaHealthApp> {
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(14),
                 borderSide: const BorderSide(
-                  color: Color(0xFF9AD3BC),
+                  color: Color(0xFFBDD4F6),
                   width: 1.4,
                 ),
               ),

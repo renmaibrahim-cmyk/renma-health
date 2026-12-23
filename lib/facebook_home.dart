@@ -28,10 +28,10 @@ class FacebookHome extends StatefulWidget {
 }
 
 class _FacebookHomeState extends State<FacebookHome> {
-  static const Color navyDark = Color(0xFF060D1A);
-  static const Color navyLight = Color(0xFF1E3A8A);
+  static const Color navyDark = Color(0xFF0F2B5B);
+  static const Color navyLight = Color(0xFF1877F2);
   static const Color goldAccent = Color(0xFFD4AF37);
-  static const Color doctorBlue = Color(0xFF0077B6);
+  static const Color doctorBlue = Color(0xFF1877F2);
 
   final GlobalKey _cardBoundaryKey = GlobalKey();
 
@@ -127,7 +127,7 @@ class _FacebookHomeState extends State<FacebookHome> {
                             decoration: BoxDecoration(
                               color: selected
                                   ? doctorBlue.withValues(alpha: 0.09)
-                                  : const Color(0xFFF7F9FC),
+                                  : const Color(0xFFF0F2F5),
                               borderRadius: BorderRadius.circular(14),
                               border: Border.all(
                                 color: selected
@@ -897,7 +897,7 @@ class _FacebookHomeState extends State<FacebookHome> {
     return Directionality(
       textDirection: languageController.textDirection,
       child: Scaffold(
-        backgroundColor: const Color(0xFFF7F9FC),
+        backgroundColor: const Color(0xFFF0F2F5),
         appBar: AppBar(
           backgroundColor: Colors.white,
           elevation: 0.5,
@@ -1514,7 +1514,7 @@ class _FacebookHomeState extends State<FacebookHome> {
                         gradient: const LinearGradient(
                           colors: [
                             Color(0xFF023E8A),
-                            Color(0xFF0077B6),
+                            Color(0xFF1877F2),
                             Color(0xFF00A896),
                           ],
                           begin: Alignment.centerRight,
@@ -1620,8 +1620,8 @@ class _RenmaFacebookLiveAdsFeed extends StatefulWidget {
 }
 
 class _RenmaFacebookLiveAdsFeedState extends State<_RenmaFacebookLiveAdsFeed> {
-  static const Color _primaryGreen = Color(0xFF075E54);
-  static const Color _accentGreen = Color(0xFF128C7E);
+  static const Color _primaryGreen = Color(0xFF1877F2);
+  static const Color _accentGreen = Color(0xFF145DBF);
   static final Set<String> _registeredVideoViews = <String>{};
 
   bool _loading = true;
@@ -2134,7 +2134,7 @@ class _RenmaFacebookLiveAdsFeedState extends State<_RenmaFacebookLiveAdsFeed> {
                                   : (bytes != null
                                       ? Image.memory(bytes, fit: BoxFit.cover)
                                       : Container(
-                                          color: const Color(0xFFEBF5F4),
+                                          color: const Color(0xFFE7F3FF),
                                           child: const Icon(
                                             Icons.campaign_rounded,
                                             size: 42,
@@ -2158,7 +2158,7 @@ class _RenmaFacebookLiveAdsFeedState extends State<_RenmaFacebookLiveAdsFeed> {
                                         style: const TextStyle(
                                           fontWeight: FontWeight.w900,
                                           fontSize: 13.5,
-                                          color: Color(0xFF060D1A),
+                                          color: Color(0xFF0F2B5B),
                                         ),
                                       ),
                                     ),

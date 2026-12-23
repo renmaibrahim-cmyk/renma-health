@@ -27,12 +27,12 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStateMixin {
   // WhatsApp-inspired green palette
-  static const Color navyDark = Color(0xFF075E54);
-  static const Color doctorBlue = Color(0xFF128C7E);
-  static const Color whatsappBright = Color(0xFF25D366);
-  static const Color greenSurface = Color(0xFFEFF7F3);
-  static const Color greenFieldFill = Color(0xFFF6FBF8);
-  static const Color greenBorder = Color(0xFF9AD3BC);
+  static const Color navyDark = Color(0xFF1877F2);
+  static const Color doctorBlue = Color(0xFF145DBF);
+  static const Color whatsappBright = Color(0xFF1877F2);
+  static const Color greenSurface = Color(0xFFF0F2F5);
+  static const Color greenFieldFill = Color(0xFFF5F8FF);
+  static const Color greenBorder = Color(0xFFBDD4F6);
   static const Color goldAccent = Color(0xFFD4AF37);
   late TabController _tabController;
 
@@ -433,11 +433,11 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       final ctx = canvas.context2D;
 
       // Background
-      ctx.fillStyle = '#F0FDF4';
+      ctx.fillStyle = '#F0F2F5';
       ctx.fillRect(0, 0, 900, 560);
 
       // Top Header Banner
-      ctx.fillStyle = '#075E54';
+      ctx.fillStyle = '#1877F2';
       ctx.fillRect(0, 0, 900, 125);
 
       ctx.fillStyle = '#FFFFFF';
@@ -445,7 +445,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       ctx.textAlign = 'center';
       ctx.fillText('RENMA HEALTH  |  ڕێنما هێڵس', 450, 62);
 
-      ctx.fillStyle = '#D1FAE5';
+      ctx.fillStyle = '#DBEAFE';
       ctx.font = 'bold 22px Tahoma, Arial, sans-serif';
       ctx.fillText('کارتی کۆدی چوونەژوورەوەی نەخۆش', 450, 102);
 
@@ -459,15 +459,15 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       // Big Code Box
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(110, 265, 680, 155);
-      ctx.strokeStyle = '#075E54';
+      ctx.strokeStyle = '#1877F2';
       ctx.lineWidth = 5;
       ctx.strokeRect(110, 265, 680, 155);
 
-      ctx.fillStyle = '#128C7E';
+      ctx.fillStyle = '#145DBF';
       ctx.font = 'bold 22px Tahoma, Arial, sans-serif';
       ctx.fillText('کۆدی چوونەژوورەوەت (وشەی نهێنی):', 450, 308);
 
-      ctx.fillStyle = '#075E54';
+      ctx.fillStyle = '#1877F2';
       ctx.font = 'bold 58px monospace';
       ctx.fillText(code, 450, 385);
 
@@ -549,7 +549,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
                         padding: const EdgeInsets.symmetric(
                             vertical: 20, horizontal: 14),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFECFDF5),
+                          color: const Color(0xFFE7F3FF),
                           borderRadius: BorderRadius.circular(18),
                           border: Border.all(color: navyDark, width: 2.2),
                         ),
@@ -2071,7 +2071,7 @@ class _RenmaSecretaryWelcome extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.admin_panel_settings_outlined, size: 60, color: Color(0xFF128C7E)),
+            const Icon(Icons.admin_panel_settings_outlined, size: 60, color: Color(0xFF145DBF)),
             const SizedBox(height: 12),
             const Text('بەخێربێیت بۆ هەژماری سکرتێر'),
             const SizedBox(height: 8),

@@ -704,6 +704,22 @@ class _FacebookHomeState extends State<FacebookHome> {
               ],
             ),
             actions: [
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+              child: ElevatedButton.icon(
+                onPressed: _showServicesSheet,
+                icon: const Icon(Icons.grid_view_rounded, size: 16),
+                label: Text(
+                  _tr('خزمەتگوزارییەکان', 'الخدمات', 'Services'),
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: doctorBlue,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+            ),
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
                 child: const Text('تەواو'),
@@ -885,6 +901,95 @@ class _FacebookHomeState extends State<FacebookHome> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  void _showServicesSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => Directionality(
+        textDirection: RenmaLanguageScope.read(context).textDirection,
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 44,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade300,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    _tr('خزمەتگوزارییەکان', 'الخدمات', 'Services'),
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w900,
+                      color: navyDark,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  ListTile(
+                    leading: const CircleAvatar(backgroundColor: Color(0xFFE6F3F8), child: Icon(Icons.calendar_month_rounded, color: doctorBlue)),
+                    title: Text(_tr('نۆرەگرتنی خێرا', 'حجز موعد سريع', 'Quick appointment'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    onTap: () { Navigator.pop(ctx); Navigator.push(context, MaterialPageRoute(builder: (_) => const BookAppointmentScreen())); },
+                  ),
+                  ListTile(
+                    leading: const CircleAvatar(backgroundColor: Color(0xFFEBF1F8), child: Icon(Icons.description_rounded, color: navyLight)),
+                    title: Text(_tr('پشکنین و ڕاپۆرت', 'الفحوصات والتقارير', 'Tests & reports'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    onTap: () { Navigator.pop(ctx); Navigator.push(context, MaterialPageRoute(builder: (_) => MedicalRecordsScreen(patientPhone: patientPhone, patientName: patientFullName, isDoctorUnlocked: false))); },
+                  ),
+                  ListTile(
+                    leading: const CircleAvatar(backgroundColor: Color(0xFFECFDF3), child: Icon(Icons.radar_rounded, color: Color(0xFF079447))),
+                    title: Text(_tr('ڕاداری دەرمان', 'رادار الأدوية', 'Medication Radar'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    onTap: () { Navigator.pop(ctx); Navigator.push(context, MaterialPageRoute(builder: (_) => RenmaMedicationRadarScreen(patientPhone: patientPhone))); },
+                  ),
+                  ListTile(
+                    leading: const CircleAvatar(backgroundColor: Color(0xFFFEE2E2), child: Icon(Icons.emergency_rounded, color: Color(0xFFC81E1E))),
+                    title: Text(_tr('پەساپۆرتی فریاگوزاری (QR)', 'جواز الطوارئ (QR)', 'Emergency QR'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    onTap: () { Navigator.pop(ctx); Navigator.push(context, MaterialPageRoute(builder: (_) => RenmaEmergencyPassportScreen(patientName: patientFullName, patientPhone: patientPhone))); },
+                  ),
+                  ListTile(
+                    leading: const CircleAvatar(backgroundColor: Color(0xFFE8F0FE), child: Icon(Icons.family_restroom_rounded, color: Color(0xFF071F73))),
+                    title: Text(_tr('چاودێریی خێزان', 'رعاية العائلة', 'Family Guardian'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    onTap: () { Navigator.pop(ctx); Navigator.push(context, MaterialPageRoute(builder: (_) => RenmaFamilyGuardianScreen(guardianName: patientFullName, guardianPhone: patientPhone))); },
+                  ),
+                  ListTile(
+                    leading: const CircleAvatar(backgroundColor: Color(0xFFEEF4FF), child: Icon(Icons.show_chart_rounded, color: Color(0xFF0E52D9))),
+                    title: Text(_tr('هێڵکاریی فەحسەکان', 'رسوم الفحوصات', 'Lab Charts'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    onTap: () { Navigator.pop(ctx); Navigator.push(context, MaterialPageRoute(builder: (_) => RenmaLabTrendsScreen(patientPhone: patientPhone, patientName: patientFullName, isDoctorUnlocked: false))); },
+                  ),
+                  ListTile(
+                    leading: const CircleAvatar(backgroundColor: Color(0xFFECFDF3), child: Icon(Icons.record_voice_over_rounded, color: Color(0xFF079447))),
+                    title: Text(_tr('بیرخەرەوەی دەنگیی دەرمان', 'تذكير الأدوية الصوتي', 'Voice Med Reminders'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    onTap: () { Navigator.pop(ctx); Navigator.push(context, MaterialPageRoute(builder: (_) => RenmaMedicationReminderScreen(patientPhone: patientPhone, patientName: patientFullName))); },
+                  ),
+                  ListTile(
+                    leading: const CircleAvatar(backgroundColor: Color(0xFFE6F3F8), child: Icon(Icons.public_rounded, color: doctorBlue)),
+                    title: Text(_tr('ئاماری تەندروستی RENMA', 'إحصائيات RENMA الصحية', 'RENMA Health Statistics'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    onTap: () { Navigator.pop(ctx); Navigator.push(context, MaterialPageRoute(builder: (_) => const RenmaHealthStatisticsScreen())); },
+                  ),
+                  ListTile(
+                    leading: const CircleAvatar(backgroundColor: Color(0xFFFFF7E6), child: Icon(Icons.badge_rounded, color: goldAccent)),
+                    title: Text(_tr('ناسنامەی دیجیتاڵی (Smart Card)', 'الهوية الصحية الرقمية', 'Smart Card'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    onTap: () { Navigator.pop(ctx); _showSmartCardDialog(); },
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -2110,12 +2215,11 @@ class _RenmaFacebookLiveAdsFeedState extends State<_RenmaFacebookLiveAdsFeed> {
             )
           else if (_ads.isNotEmpty) ...[
             const Divider(height: 18),
-            SizedBox(
-              height: 250,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
+            ListView.separated(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
                 itemCount: _ads.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 12),
+                separatorBuilder: (_, __) => const SizedBox(height: 14),
                 itemBuilder: (_, idx) {
                   final ad = _ads[idx];
                   final adId = (ad['id'] ?? idx).toString();
@@ -2133,7 +2237,8 @@ class _RenmaFacebookLiveAdsFeedState extends State<_RenmaFacebookLiveAdsFeed> {
                       (ad['author_phone'] ?? '').toString() == widget.userPhone;
 
                   return Container(
-                    width: 280,
+                    width: double.infinity,
+                    height: 390,
                     decoration: BoxDecoration(
                       color: const Color(0xFFF8FAFC),
                       borderRadius: BorderRadius.circular(16),
@@ -2144,7 +2249,7 @@ class _RenmaFacebookLiveAdsFeedState extends State<_RenmaFacebookLiveAdsFeed> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         SizedBox(
-                          height: 155,
+                          height: 280,
                           width: double.infinity,
                           child: isVideo
                               ? _buildVideoPlayer(mediaUrl, adId)
@@ -2260,7 +2365,6 @@ class _RenmaFacebookLiveAdsFeedState extends State<_RenmaFacebookLiveAdsFeed> {
                   );
                 },
               ),
-            ),
           ],
         ],
       ),
@@ -2443,4 +2547,5 @@ class _RenmaPatientLiveQueueCardState
     );
   }
 }
+
 

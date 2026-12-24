@@ -190,8 +190,8 @@ class RenmaSmartAdsService {
   static const String adsTable = 'renma_advertisements';
   static const int maxFileBytes = 25 * 1024 * 1024; // 25 MB
 
-  static const Color navyBlue = Color(0xFF075E54);
-  static const Color medicalBlue = Color(0xFF128C7E);
+  static const Color navyBlue = Color(0xFF0F2B5B);
+  static const Color medicalBlue = Color(0xFF1877F2);
 
   static const String sponsorPricingTable = 'renma_sponsor_pricing_settings';
 
@@ -432,7 +432,7 @@ class RenmaSmartAdsService {
       decoration: BoxDecoration(
         color: const Color(0xFFFFF8E1),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFF25D366)),
+        border: Border.all(color: const Color(0xFF1877F2)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -524,7 +524,7 @@ class RenmaSmartAdsService {
               children: [
                 FilledButton.icon(
                   style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF25D366),
+                    backgroundColor: const Color(0xFF1877F2),
                     foregroundColor: Colors.white,
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(
@@ -1330,7 +1330,7 @@ class RenmaSmartAdsService {
                                 borderRadius: BorderRadius.circular(12),
                                 border: Border.all(
                                   color: selected
-                                      ? const Color(0xFF25D366)
+                                      ? const Color(0xFF1877F2)
                                       : const Color(0xFFD5E3F2),
                                   width: selected ? 1.6 : 1,
                                 ),
@@ -1495,7 +1495,7 @@ class RenmaSmartAdsService {
                               children: [
                                 FilledButton.icon(
                                   style: FilledButton.styleFrom(
-                                    backgroundColor: const Color(0xFF25D366),
+                                    backgroundColor: const Color(0xFF1877F2),
                                     foregroundColor: Colors.white,
                                   ),
                                   onPressed: () => openExternalUrl(waUrl),
@@ -2378,7 +2378,7 @@ class RenmaSmartAdsService {
                     shareOption(
                       icon: Icons.chat_rounded,
                       label: tr(context, 'واتساپ', 'واتساب', 'WhatsApp'),
-                      bgColor: const Color(0xFF25D366),
+                      bgColor: const Color(0xFF1877F2),
                       onTap: () {
                         trackShareClick();
                         Navigator.of(sheetCtx).pop();
@@ -2887,7 +2887,7 @@ class RenmaSmartAdsService {
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
                               color: wantSponsor
-                                  ? const Color(0xFF25D366)
+                                  ? const Color(0xFF1877F2)
                                   : const Color(0xFFD5E3F2),
                             ),
                           ),
@@ -4277,7 +4277,7 @@ class RenmaSmartAdsService {
                                     borderRadius: BorderRadius.circular(14),
                                     border: Border.all(
                                       color: ad.isSponsoredLive
-                                          ? const Color(0xFF25D366)
+                                          ? const Color(0xFF1877F2)
                                           : ad.isSponsorPending
                                               ? const Color(0xFFF2C94C)
                                               : const Color(0xFFD5E3F2),
@@ -4789,7 +4789,7 @@ class RenmaSmartAdsService {
                                               foregroundColor:
                                                   const Color(0xFF8A5A00),
                                               side: const BorderSide(
-                                                color: Color(0xFF25D366),
+                                                color: Color(0xFF1877F2),
                                               ),
                                               visualDensity:
                                                   VisualDensity.compact,
@@ -5316,7 +5316,7 @@ class _RenmaPublicAdsShowcaseState extends State<RenmaPublicAdsShowcase> {
         borderRadius: BorderRadius.circular(compact ? 14 : 18),
         border: Border.all(
           color: sponsoredLive
-              ? const Color(0xFF25D366)
+              ? const Color(0xFF1877F2)
               : const Color(0xFF9AD3BC),
           width: sponsoredLive ? 1.8 : 1.2,
         ),
@@ -5789,7 +5789,7 @@ class _RenmaPublicAdsShowcaseState extends State<RenmaPublicAdsShowcase> {
           width: double.infinity,
           height: 150,
           decoration: BoxDecoration(
-            color: const Color(0xFF075E54),
+            color: const Color(0xFF0F2B5B),
             borderRadius: BorderRadius.circular(18),
           ),
           alignment: Alignment.center,
@@ -5810,7 +5810,7 @@ class _RenmaPublicAdsShowcaseState extends State<RenmaPublicAdsShowcase> {
               gradient: const LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: [Color(0xFF075E54), Color(0xFF128C7E)],
+                colors: [Color(0xFF0F2B5B), Color(0xFF1877F2)],
               ),
               borderRadius: BorderRadius.circular(18),
             ),
@@ -5889,7 +5889,7 @@ class _RenmaPublicAdsShowcaseState extends State<RenmaPublicAdsShowcase> {
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0xFF075E54), Color(0xFF128C7E)],
+          colors: [Color(0xFF0F2B5B), Color(0xFF1877F2)],
         ),
         borderRadius: BorderRadius.circular(widget.compactMode ? 16 : 22),
       ),
@@ -7632,4 +7632,5 @@ class _RenmaSharedWebAdVideoState extends State<_RenmaSharedWebAdVideo> {
     );
   }
 }
+
 

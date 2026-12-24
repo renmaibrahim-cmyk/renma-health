@@ -1,4 +1,4 @@
-// ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
+﻿// ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
 import 'dart:async';
 import 'dart:convert';
 import 'dart:html' as html;
@@ -1651,6 +1651,25 @@ class _RenmaFacebookLiveAdsFeedState extends State<_RenmaFacebookLiveAdsFeed> {
     }
   }
 
+  void _downloadAdMedia({
+    required String mediaUrl,
+    required String imgData,
+    required String title,
+    required bool isVideo,
+  }) {
+    if (!kIsWeb) return;
+    final safeName = title.trim().isEmpty
+        ? 'renma_media'
+        : title.trim().replaceAll(RegExp(r'[^\w\u0600-\u06FF]+'), '_');
+    final ext = isVideo ? 'mp4' : 'png';
+    final href = mediaUrl.isNotEmpty ? mediaUrl : imgData;
+    if (href.isEmpty) return;
+    html.AnchorElement(href: href)
+      ..setAttribute('download', '$safeName.$ext')
+      ..setAttribute('target', '_blank')
+      ..click();
+  }
+
   Uint8List? _decodeDataUrl(String raw) {
     try {
       final idx = raw.indexOf('base64,');
@@ -2162,6 +2181,23 @@ class _RenmaFacebookLiveAdsFeedState extends State<_RenmaFacebookLiveAdsFeed> {
                                         ),
                                       ),
                                     ),
+                                    if (mediaUrl.isNotEmpty || bytes != null)
+                                      InkWell(
+                                        onTap: () => _downloadAdMedia(
+                                          mediaUrl: mediaUrl,
+                                          imgData: imgData,
+                                          title: title,
+                                          isVideo: isVideo,
+                                        ),
+                                        child: const Padding(
+                                          padding: EdgeInsets.symmetric(horizontal: 6),
+                                          child: Icon(
+                                            Icons.download_rounded,
+                                            size: 20,
+                                            color: _primaryGreen,
+                                          ),
+                                        ),
+                                      ),
                                     if (isMine)
                                       InkWell(
                                         onTap: () async {
@@ -2407,3 +2443,4 @@ class _RenmaPatientLiveQueueCardState
     );
   }
 }
+

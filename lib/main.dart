@@ -90,19 +90,12 @@ class _RenmaHealthAppState extends State<RenmaHealthApp> {
     super.dispose();
   }
 
-  /// ئەگەر بەکارهێنەر (نەخۆش) پێشتر چووبێتە ژوورەوە، ڕاستەوخۆ وەک فەیسبووک
-  /// دەچێتە ناو شاشەی سەرەکی (FacebookHome) بێ دووبارە داواکردنی Login.
+  /// ئەگەر هەر بەکارهێنەرێک پێشتر چووبێتە ژوورەوە، ڕاستەوخۆ وەک فەیسبووک
+  /// دەچێتە ناو شاشەی سەرەکی (FacebookHome) و ناچێتە دەرەوە تا خۆی Logout دەکات.
   Widget _resolveInitialScreen() {
     final session = supabase.auth.currentSession;
-    final user = session?.user;
-    if (user != null) {
-      final role = (user.userMetadata?['role'] ?? '').toString().trim();
-      final email = (user.email ?? '').toLowerCase();
-      final isPatient =
-          role == 'patient' || email.endsWith('@patient.renma.app');
-      if (isPatient) {
-        return const FacebookHome();
-      }
+    if (session?.user != null) {
+      return const FacebookHome();
     }
     return const LoginScreen();
   }
